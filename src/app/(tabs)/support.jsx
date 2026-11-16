@@ -3,52 +3,42 @@ import Button from '@/components/ui/Button';
 import Tag from '@/components/ui/Tag';
 import useScreenPadding from '@/components/ui/useScreenPadding';
 import { GUTTER } from '@/constants/layout';
-import { SAF_HOTLINE } from '@/data/support';
-import { call, openMindline } from '@/lib/support-links';
+import { PARACOUNSELLOR_SLUG } from '@/data/support';
+import { useSupport } from '@/data/support-store';
+import { call, openInApp } from '@/lib/support-links';
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 
-/** What each option reveals about you comes first, so it's what's noticed. */
-const OPTIONS = [
-	{
-		id: 'mindline',
-		title: 'mindline.sg',
-		body: 'Opens inside Steady. Anonymous self-help tools and an AI chat. No sign-up, no phone number.',
-		tags: [['Nothing revealed', 'calm'], ['In-app'], ['24/7'], ['Free']],
-		role: 'link',
-		highlight: true,
-	},
-	{
-		id: 'saf',
-		title: SAF_HOTLINE.name,
-		body: 'Phone. Counsellors who know NS. You choose how much to say about who you are.',
-		tags: [['Shows your number', 'warn'], ['Phone'], ['NS-specific']],
-		hint: `Calls ${SAF_HOTLINE.phone}`,
-	},
-	{
-		id: 'para',
-		title: 'Your unit paraCounsellor',
-		body: "A trained peer inside your unit. Steady shows you who they are and how to approach them — it doesn't message them for you.",
-		tags: [["They'll know it's you", 'warn'], ['In person'], ['Free']],
-	},
-];
+/** What an option reveals about you comes first, so it's what's noticed. */
+function tagsFor(resource) {
+	const reveals = resource.revealsLabel
+		? [[resource.revealsLabel, resource.reveals === 'nothing' ? 'calm' : 'warn']]
+		: [];
+	return [...reveals, ...resource.tags.map((tag) => [tag])];
+}
 
-function OptionCard({ option, onPress }) {
+function OptionCard({ resource, onPress }) {
+	const tags = tagsFor(resource);
+	const { phone, url } = resource.contact;
+	// The option that reveals nothing is the one to notice.
+	const highlight = resource.reveals === 'nothing';
+
 	return (
 		<Pressable
-			accessibilityRole={option.role ?? 'button'}
-			accessibilityLabel={`${option.title}. ${option.tags.map(([t]) => t).join(', ')}`}
-			accessibilityHint={option.hint ?? option.body}
+			accessibilityRole={url ? 'link' : 'button'}
+			accessibilityLabel={`${resource.name}. ${tags.map(([t]) => t).join(', ')}`}
+			accessibilityHint={phone ? `Calls ${phone}` : resource.description}
 			onPress={onPress}
+			disabled={!onPress}
 			className={`w-full gap-2 overflow-hidden rounded-lg px-4 py-4 active:opacity-80 ${
-				option.highlight ? 'border-2 border-calm bg-calm-surface' : 'border border-hairline bg-white'
+				highlight ? 'border-2 border-calm bg-calm-surface' : 'border border-hairline bg-white'
 			}`}
 		>
-			<Text className="w-full font-inter-semibold text-body-lg text-ink">{option.title}</Text>
-			<Text className="w-full font-inter text-subhead text-ink-muted">{option.body}</Text>
+			<Text className="w-full font-inter-semibold text-body-lg text-ink">{resource.name}</Text>
+			<Text className="w-full font-inter text-subhead text-ink-muted">{resource.description}</Text>
 			<View className="w-full flex-row flex-wrap gap-2 pt-1">
-				{option.tags.map(([label, tone]) => (
+				{tags.map(([label, tone]) => (
 					<Tag key={label} label={label} tone={tone} />
 				))}
 			</View>
@@ -57,18 +47,35 @@ function OptionCard({ option, onPress }) {
 }
 
 /** No frame for this; the copy needs review before release. */
-function ParaCounsellorSheet({ visible, onClose }) {
+function ParaCounsellorSheet({ visible, person, onClose }) {
 	return (
 		<Sheet visible={visible} onClose={onClose}>
 			<Text accessibilityRole="header" className="w-full font-inter-bold text-title-sm text-ink">
-				Finding your paraCounsellor
+				{person ? 'Your paraCounsellor' : 'Finding your paraCounsellor'}
 			</Text>
 			<View className="h-3" />
-			<Text className="w-full font-inter text-callout text-ink-muted">
-				Every unit has trained peers you can talk to in person. Ask your section IC or PC who
-				yours is — you don&rsquo;t have to say why.
-			</Text>
-			<View className="h-3" />
+			{/* Only when the backend knows who it is for this recruit's company. */}
+			{person ? (
+				<>
+					<View className="w-full gap-1 overflow-hidden rounded-md bg-surface-muted px-4 py-3">
+						<Text className="w-full font-inter-semibold text-body text-ink">{person.name}</Text>
+						{person.details ? (
+							<Text className="w-full font-inter text-subhead text-ink-muted">
+								{person.details}
+							</Text>
+						) : null}
+					</View>
+					<View className="h-3" />
+				</>
+			) : (
+				<>
+					<Text className="w-full font-inter text-callout text-ink-muted">
+						Every unit has trained peers you can talk to in person. Ask your section IC or PC
+						who yours is — you don&rsquo;t have to say why.
+					</Text>
+					<View className="h-3" />
+				</>
+			)}
 			<Text className="w-full font-inter text-callout text-ink-muted">
 				When you find them, &ldquo;Can I talk to you for a bit?&rdquo; is enough. Steady
 				doesn&rsquo;t contact them or tell anyone you asked.
@@ -79,17 +86,25 @@ function ParaCounsellorSheet({ visible, onClose }) {
 	);
 }
 
-/** "T1 Support hub (handoff)" (node 181:2). */
+/**
+ * "T1 Support hub (handoff)" (node 181:2). The options come from the backend
+ * (`GET /api/support/resources`), over a built-in copy that is shown first
+ * and whenever the backend can't be reached.
+ */
 export default function SupportScreen() {
 	const padding = useScreenPadding();
 	const router = useRouter();
+	const { resources } = useSupport();
 	const [showPara, setShowPara] = useState(false);
 
-	const actions = {
-		mindline: openMindline,
-		saf: () => call(SAF_HOTLINE.phone),
-		para: () => setShowPara(true),
-	};
+	const paraCounsellor = resources.find((r) => r.slug === PARACOUNSELLOR_SLUG);
+
+	function actionFor(resource) {
+		if (resource.slug === PARACOUNSELLOR_SLUG) return () => setShowPara(true);
+		if (resource.contact.url) return () => openInApp(resource.contact.url);
+		if (resource.contact.phone) return () => call(resource.contact.phone);
+		return undefined;
+	}
 
 	return (
 		<View className="flex-1 bg-canvas">
@@ -109,8 +124,8 @@ export default function SupportScreen() {
 				contentContainerStyle={{ paddingHorizontal: GUTTER, paddingTop: 4, paddingBottom: 16 }}
 			>
 				<View className="w-full gap-3">
-					{OPTIONS.map((option) => (
-						<OptionCard key={option.id} option={option} onPress={actions[option.id]} />
+					{resources.map((resource) => (
+						<OptionCard key={resource.slug} resource={resource} onPress={actionFor(resource)} />
 					))}
 
 					<View className="w-full gap-2 overflow-hidden rounded-lg bg-danger-surface px-4 py-4">
@@ -134,7 +149,11 @@ export default function SupportScreen() {
 				</View>
 			</ScrollView>
 
-			<ParaCounsellorSheet visible={showPara} onClose={() => setShowPara(false)} />
+			<ParaCounsellorSheet
+				visible={showPara}
+				person={paraCounsellor?.person ?? null}
+				onClose={() => setShowPara(false)}
+			/>
 		</View>
 	);
 }

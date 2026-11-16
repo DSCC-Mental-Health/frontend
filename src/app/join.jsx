@@ -3,15 +3,26 @@ import Button from '@/components/ui/Button';
 import TextButton from '@/components/ui/TextButton';
 import useScreenPadding from '@/components/ui/useScreenPadding';
 import { GUTTER } from '@/constants/layout';
-import { CODE_PARTS, findPlatoon, join, platoonName, splitCode } from '@/data/platoon-store';
+import {
+	CODE_PARTS,
+	joinPlatoon,
+	platoonName,
+	previewCode,
+	splitCode,
+} from '@/data/platoon-store';
 import { useAuth } from '@clerk/expo';
 import { Redirect, useLocalSearchParams, useRouter } from 'expo-router';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { KeyboardAvoidingView, Platform, ScrollView, Text, TextInput, View } from 'react-native';
 
 const EMPTY = CODE_PARTS.map(() => '');
+/** Letters and digits in the shortest real code; fewer isn't worth asking about. */
+const MIN_CHARACTERS = 8;
+/** Problems with the code itself, as opposed to the connection. */
+const CODE_PROBLEMS = ['CODE_NOT_FOUND', 'CODE_EXPIRED', 'INVALID_CODE'];
+const FALLBACK = "Couldn't check the code. Check your connection and try again.";
 
-/** One of Q4's three code boxes. Borders follow the auth Field. */
+/** One of Q4's four code boxes. Borders follow the auth Field. */
 function CodeBox({ part, value, error, ref, onChangeText, onKeyPress, onSubmitEditing }) {
 	const [focused, setFocused] = useState(false);
 
@@ -23,7 +34,7 @@ function CodeBox({ part, value, error, ref, onChangeText, onKeyPress, onSubmitEd
 		<View className={`h-14 flex-1 items-center justify-center rounded-md bg-white ${border}`}>
 			<TextInput
 				ref={ref}
-				accessibilityLabel={`Platoon code, ${part.label.toLowerCase()}`}
+				accessibilityLabel={`Code, ${part.label.toLowerCase()}`}
 				value={value}
 				onChangeText={onChangeText}
 				onKeyPress={onKeyPress}
@@ -35,7 +46,7 @@ function CodeBox({ part, value, error, ref, onChangeText, onKeyPress, onSubmitEd
 				spellCheck={false}
 				returnKeyType="next"
 				textAlign="center"
-				className="w-full p-0 font-inter-semibold text-headline text-ink"
+				className="w-full p-0 font-inter-semibold text-body-lg text-ink"
 			/>
 		</View>
 	);
@@ -67,12 +78,25 @@ function SeeList({ title, items, mark, tone }) {
 	);
 }
 
+/** "Join Platoon 3, Section 2" */
+function joinLabel(link) {
+	const group = [
+		link.platoon ? `Platoon ${link.platoon}` : null,
+		link.section ? `Section ${link.section}` : null,
+	].filter(Boolean);
+	return `Join ${group.length ? group.join(', ') : link.company}`;
+}
+
 /**
  * "Q4 Join your platoon — enter code" (node 315:69) and "Q5 Join — what
  * commanders see" (315:103), one route with the step in state.
  *
+ * The code is a section's (BRAVO-P3-S2-7K2Q), so there are four boxes to
+ * Figma's three. Once all four are filled the backend is asked what the code
+ * leads to; nothing is joined until Q5's button.
+ *
  * `from` says where it was opened: 'onboarding' (Skip goes to Home),
- * 'settings', or 'platoon' (Q6's "Changed platoon?").
+ * 'settings', or 'platoon' (Q6's "Changed platoon or section?").
  */
 export default function JoinScreen() {
 	const padding = useScreenPadding({ bottom: 20, bottomGap: 8 });
@@ -83,14 +107,41 @@ export default function JoinScreen() {
 
 	const [parts, setParts] = useState(EMPTY);
 	const [step, setStep] = useState(0);
-	const inputs = [useRef(null), useRef(null), useRef(null)];
+	/** The backend's answer about one code: `{ code, link }` or `{ code, problem, message }`. */
+	const [answer, setAnswer] = useState(null);
+	const [joining, setJoining] = useState(false);
+	const [joinError, setJoinError] = useState(null);
+	const inputs = [useRef(null), useRef(null), useRef(null), useRef(null)];
+
+	const complete = parts.every(Boolean) && parts.join('').length >= MIN_CHARACTERS;
+	const code = complete ? parts.join('-') : null;
+
+	// Ask once the typing pauses, and drop the answer to a code that's since changed.
+	useEffect(() => {
+		if (!code) return undefined;
+		const controller = new AbortController();
+		const timer = setTimeout(() => {
+			previewCode(code, { signal: controller.signal })
+				.then((link) => setAnswer({ code, link }))
+				.catch((error) => {
+					if (error?.code === 'ABORTED') return;
+					setAnswer({ code, problem: error?.code ?? 'UNKNOWN', message: error?.message ?? FALLBACK });
+				});
+		}, 400);
+		return () => {
+			clearTimeout(timer);
+			controller.abort();
+		};
+	}, [code]);
 
 	if (!isLoaded) return null;
 	if (!isSignedIn) return <Redirect href="/login" />;
 
-	const complete = parts.every(Boolean);
-	const platoon = complete ? findPlatoon(parts.join('-')) : null;
-	const notFound = complete && !platoon;
+	// Only an answer about the code on screen counts.
+	const current = code && answer?.code === code ? answer : null;
+	const found = current?.link ?? null;
+	const checking = Boolean(code) && !current;
+	const wrongCode = Boolean(current?.problem) && CODE_PROBLEMS.includes(current.problem);
 
 	function leaveScreen() {
 		if (fromOnboarding) router.replace('/home');
@@ -99,7 +150,7 @@ export default function JoinScreen() {
 	}
 
 	function change(i, text) {
-		// A whole code pasted (or autofilled) into any box fills all three.
+		// A whole code pasted (or autofilled) into any box fills all four.
 		const pasted = splitCode(text);
 		if (pasted && text.length > CODE_PARTS[i].maxLength) {
 			setParts(pasted.map((p, j) => p.slice(0, CODE_PARTS[j].maxLength)));
@@ -112,9 +163,12 @@ export default function JoinScreen() {
 			.replace(/[^A-Z0-9]/g, '')
 			.slice(0, CODE_PARTS[i].maxLength);
 		setParts((prev) => prev.map((p, j) => (j === i ? value : p)));
-		if (value.length === CODE_PARTS[i].maxLength && i < CODE_PARTS.length - 1) {
-			inputs[i + 1].current?.focus();
-		}
+
+		// On to the next box when this one is full, or when a dash or space is
+		// typed after it (company names vary in length).
+		const full = value.length === CODE_PARTS[i].maxLength;
+		const separated = value.length > 0 && /[^A-Za-z0-9]$/.test(text);
+		if ((full || separated) && i < CODE_PARTS.length - 1) inputs[i + 1].current?.focus();
 	}
 
 	function keyPress(i, key) {
@@ -122,8 +176,17 @@ export default function JoinScreen() {
 		if (key === 'Backspace' && !parts[i] && i > 0) inputs[i - 1].current?.focus();
 	}
 
-	function confirm() {
-		join(parts.join('-'));
+	async function confirm() {
+		setJoining(true);
+		setJoinError(null);
+		try {
+			await joinPlatoon(code);
+		} catch (error) {
+			// Stay on Q5 with the button live so they can retry.
+			setJoinError(error?.message ?? "Couldn't join. Check your connection and try again.");
+			setJoining(false);
+			return;
+		}
 		if (fromOnboarding) router.replace('/home');
 		else if (from === 'platoon') router.back();
 		else router.replace('/platoon');
@@ -131,6 +194,7 @@ export default function JoinScreen() {
 
 	function reenter() {
 		setParts(EMPTY);
+		setJoinError(null);
 		setStep(0);
 	}
 
@@ -150,7 +214,7 @@ export default function JoinScreen() {
 				>
 					<View className="h-6" />
 
-					{step === 0 ? (
+					{step === 0 || !found ? (
 						<>
 							<Text
 								accessibilityRole="header"
@@ -160,18 +224,22 @@ export default function JoinScreen() {
 							</Text>
 							<View className="h-2" />
 							<Text className="w-full font-inter text-callout text-ink-muted">
-								Your platoon commander shares a code at your first briefing. It links you to
-								your platoon&rsquo;s totals — not to your name.
+								Your section commander shares a code at your first briefing. It links you to
+								your platoon&rsquo;s and section&rsquo;s totals — not to your name.
 							</Text>
 
 							<View className="h-8" />
 							<Text className="w-full font-inter-semibold text-subhead text-ink">
-								Platoon code
+								Code from your commander
 							</Text>
 							<View className="h-2" />
 							<View className="w-full flex-row items-center gap-2">
 								{CODE_PARTS.map((part, i) => (
-									<View key={part.label} className="flex-1 flex-row items-center gap-2">
+									<View
+										key={part.label}
+										className="flex-row items-center gap-2"
+										style={{ flex: part.flex }}
+									>
 										{i > 0 ? (
 											<Text
 												importantForAccessibility="no"
@@ -184,7 +252,7 @@ export default function JoinScreen() {
 											ref={inputs[i]}
 											part={part}
 											value={parts[i]}
-											error={notFound}
+											error={wrongCode}
 											onChangeText={(text) => change(i, text)}
 											onKeyPress={({ nativeEvent }) => keyPress(i, nativeEvent.key)}
 											onSubmitEditing={() => inputs[i + 1]?.current?.focus()}
@@ -194,20 +262,23 @@ export default function JoinScreen() {
 							</View>
 
 							<View className="h-3" />
-							{platoon ? (
+							{checking ? (
+								<Text className="w-full font-inter text-subhead text-ink-muted">Checking…</Text>
+							) : null}
+							{found ? (
 								<Text
 									accessibilityLiveRegion="polite"
 									className="w-full font-inter-medium text-subhead text-calm-strong"
 								>
-									✓ {platoonName(platoon)} found
+									✓ {platoonName(found)} found
 								</Text>
 							) : null}
-							{notFound ? (
+							{current?.problem ? (
 								<Text
 									accessibilityRole="alert"
 									className="w-full font-inter-semibold text-footnote text-danger"
 								>
-									No platoon with that code. Check it with your platoon commander.
+									{current.message}
 								</Text>
 							) : null}
 						</>
@@ -221,7 +292,7 @@ export default function JoinScreen() {
 							</Text>
 							<View className="h-2" />
 							<Text className="w-full font-inter text-callout text-ink-muted">
-								You&rsquo;re joining {platoonName(platoon)} · Cohort {platoon.cohort}.
+								You&rsquo;re joining {platoonName(found)} · Cohort {found.cohort}.
 							</Text>
 
 							<View className="h-6" />
@@ -230,8 +301,8 @@ export default function JoinScreen() {
 								title="Your commanders see"
 								mark="•"
 								items={[
-									'Totals for the whole platoon, like “7 of 32 slept badly 3+ nights”',
-									'Nothing at all if fewer than 10 people are in a group',
+									'Totals for your platoon and your section, like “7 of 32 slept badly 3+ nights”',
+									'Nothing at all for any group with fewer than 10 people in it',
 								]}
 							/>
 							<View className="h-3" />
@@ -255,9 +326,9 @@ export default function JoinScreen() {
 					<View className="min-h-6 flex-1" />
 				</ScrollView>
 
-				{step === 0 ? (
+				{step === 0 || !found ? (
 					<>
-						<Button label="Continue" disabled={!platoon} onPress={() => setStep(1)} />
+						<Button label="Continue" disabled={!found} onPress={() => setStep(1)} />
 						{fromOnboarding ? (
 							<>
 								<View className="h-4" />
@@ -272,9 +343,30 @@ export default function JoinScreen() {
 					</>
 				) : (
 					<>
-						<Button label={`Join Platoon ${platoon.platoon}`} onPress={confirm} />
+						{joinError ? (
+							<>
+								<Text
+									accessibilityRole="alert"
+									className="w-full font-inter-semibold text-footnote text-danger"
+								>
+									{joinError}
+								</Text>
+								<View className="h-3" />
+							</>
+						) : null}
+						<Button
+							label={joinLabel(found)}
+							busy={joining}
+							busyLabel="Joining…"
+							onPress={confirm}
+						/>
 						<View className="h-3" />
-						<Button label="Not my platoon — re-enter code" tone="secondary" onPress={reenter} />
+						<Button
+							label="Not my section — re-enter code"
+							tone="secondary"
+							disabled={joining}
+							onPress={reenter}
+						/>
 					</>
 				)}
 			</View>

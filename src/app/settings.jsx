@@ -5,7 +5,7 @@ import ListRow from '@/components/ui/ListRow';
 import useScreenPadding from '@/components/ui/useScreenPadding';
 import { CALM } from '@/constants/colors';
 import { GUTTER } from '@/constants/layout';
-import { usePlatoon } from '@/data/platoon-store';
+import { shortPlatoonName, usePlatoon } from '@/data/platoon-store';
 import { useAiSummaries } from '@/lib/ai-summaries';
 import { cancelDailyReminder } from '@/lib/reminders';
 import { useAuth, useUser } from '@clerk/expo';
@@ -124,7 +124,7 @@ export default function SettingsScreen() {
 	const { isLoaded: authLoaded, isSignedIn, signOut } = useAuth();
 	const { isLoaded: userLoaded, user } = useUser();
 
-	const platoon = usePlatoon();
+	const { link: platoon, loaded: platoonLoaded } = usePlatoon();
 	const [confirming, setConfirming] = useState(false);
 	const [busy, setBusy] = useState(false);
 	const [deleting, setDeleting] = useState(false);
@@ -212,8 +212,11 @@ export default function SettingsScreen() {
 				<Section title="PLATOON">
 					<ListRow
 						label="Your platoon"
-						value={platoon ? `${platoon.company.split(' ')[0]} · Platoon ${platoon.platoon}` : 'Not joined'}
-						onPress={() => router.push(platoon ? '/platoon' : '/join?from=settings')}
+						// Blank until the backend has answered.
+						value={platoonLoaded ? (platoon ? shortPlatoonName(platoon) : 'Not joined') : undefined}
+						// Q6 handles "still loading" and "couldn't load"; only a known
+						// "not joined" goes straight to Q4.
+						onPress={() => router.push(platoonLoaded && !platoon ? '/join?from=settings' : '/platoon')}
 					/>
 				</Section>
 

@@ -1,55 +1,76 @@
-import { useSyncExternalStore } from 'react';
-import { BMT_START, BMT_WEEKS, DAY_MS } from './dates';
+import { api } from '@/lib/api';
+import { useEffect, useSyncExternalStore } from 'react';
 
 /**
- * The recruit's link to their platoon (Q4–Q6). It links them to platoon
- * totals only: per Q0 (node 315:2), recruits are never Clerk organisation
- * members, so nothing about it is stored on the Clerk user.
+ * The recruit's link to their company, platoon and section (Q4–Q6), kept by
+ * the backend (`/api/join`). It links them to group totals only: per Q0
+ * (node 315:2), recruits are never Clerk organisation members, so nothing
+ * about it is stored on the Clerk user.
  *
- * TODO: replace with the Steady API. `POST /join` checks the code (active,
- * not expired, matches the cohort), writes the platoon_links row, and
- * unlinks automatically at POP. Until then these sample codes stand in and
- * the link is kept in memory.
+ * A link is `{ companyId, company, cohort, platoon, section, linkedAt,
+ * endsOn }`. `platoon` and `section` are null for someone a commander
+ * enrolled without saying; `endsOn` is the company's passing out parade.
  */
-const CODES = {
-	BRAVOP37K2Q: { company: 'Bravo Company', platoon: 3, cohort: '10/26' },
-	ALPHAP14M8T: { company: 'Alpha Company', platoon: 1, cohort: '10/26' },
-};
 
-/** The three boxes on Q4: company, platoon, and the code itself. */
+/** The four boxes on Q4. `flex` shares the row by how long each part runs. */
 export const CODE_PARTS = [
-	{ label: 'Company', maxLength: 6 },
-	{ label: 'Platoon', maxLength: 3 },
-	{ label: 'Code', maxLength: 4 },
+	{ label: 'Company', maxLength: 8, flex: 9 },
+	{ label: 'Platoon', maxLength: 3, flex: 5 },
+	{ label: 'Section', maxLength: 3, flex: 5 },
+	{ label: 'Code', maxLength: 4, flex: 7 },
 ];
 
-/** "bravo - p3 - 7k2q" → "BRAVOP37K2Q". */
-function normalise(code) {
-	return code.toUpperCase().replace(/[^A-Z0-9]/g, '');
-}
-
-/** Splits a pasted "BRAVO-P3-7K2Q" into its three parts, or null. */
+/** Splits a pasted "BRAVO-P3-S2-7K2Q" into its four parts, or null. */
 export function splitCode(text) {
 	const parts = text.toUpperCase().split(/[^A-Z0-9]+/).filter(Boolean);
 	return parts.length === CODE_PARTS.length ? parts : null;
 }
 
-export function findPlatoon(code) {
-	return CODES[normalise(code)] ?? null;
+/** "Bravo Company · Platoon 3 · Section 2" */
+export function platoonName(link) {
+	return [
+		link.company,
+		link.platoon ? `Platoon ${link.platoon}` : null,
+		link.section ? `Section ${link.section}` : null,
+	]
+		.filter(Boolean)
+		.join(' · ');
 }
 
-/** "Bravo Company · Platoon 3" */
-export function platoonName(p) {
-	return `${p.company} · Platoon ${p.platoon}`;
+/** "Bravo · P3 S2", for a row with little room. */
+export function shortPlatoonName(link) {
+	const group = [link.platoon ? `P${link.platoon}` : null, link.section ? `S${link.section}` : null]
+		.filter(Boolean)
+		.join(' ');
+	return [link.company.split(' ')[0], group].filter(Boolean).join(' · ');
 }
 
-/** Passing out parade, when the link ends. */
-export const POP_DATE = new Date(BMT_START.getTime() + BMT_WEEKS * 7 * DAY_MS);
+function toLink(data) {
+	if (!data) return null;
+	return {
+		companyId: data.companyId,
+		company: data.company,
+		cohort: data.cohort,
+		platoon: data.platoon ?? null,
+		section: data.section ?? null,
+		linkedAt: data.linkedAt ? new Date(data.linkedAt) : null,
+		// A calendar date ('2026-12-25'), read as local midnight.
+		endsOn: data.endsOn ? new Date(`${data.endsOn}T00:00:00`) : null,
+	};
+}
 
-let link = null;
+/**
+ * `loaded` turns true once the backend has answered. `error` is the message
+ * from a failed load, for a screen that can't show anything without it.
+ */
+const EMPTY = { link: null, loaded: false, error: null };
+
+let state = EMPTY;
+let inFlight = null;
 const listeners = new Set();
 
-function emit() {
+function set(next) {
+	state = next;
 	for (const listener of listeners) listener();
 }
 
@@ -58,20 +79,51 @@ function subscribe(listener) {
 	return () => listeners.delete(listener);
 }
 
-export function join(code) {
-	const platoon = findPlatoon(code);
-	if (!platoon) return null;
-	link = { ...platoon, linkedAt: new Date() };
-	emit();
+/** Asks the backend who the recruit is linked to. Never throws. */
+export function refreshPlatoon() {
+	if (inFlight) return inFlight;
+	inFlight = api('/api/join')
+		.then((data) => set({ link: toLink(data.link), loaded: true, error: null }))
+		.catch((error) => {
+			// Signed out: forget the last person's link.
+			if (error?.code === 'SIGNED_OUT') set(EMPTY);
+			// Otherwise keep what was already loaded, and say why if nothing was.
+			else if (!state.loaded) set({ ...state, error: error?.message ?? 'Something went wrong.' });
+		})
+		.finally(() => {
+			inFlight = null;
+		});
+	return inFlight;
+}
+
+/**
+ * What a code would join, without joining. Throws `ApiError`: CODE_NOT_FOUND,
+ * CODE_EXPIRED, TOO_MANY_ATTEMPTS, or a connection problem.
+ */
+export async function previewCode(code, { signal } = {}) {
+	const data = await api('/api/join/preview', { method: 'POST', body: { code }, signal });
+	return toLink(data.link);
+}
+
+/** Joins that section (or moves to it). Throws `ApiError` like `previewCode`. */
+export async function joinPlatoon(code) {
+	const data = await api('/api/join', { method: 'POST', body: { code } });
+	const link = toLink(data.link);
+	set({ link, loaded: true, error: null });
 	return link;
 }
 
-/** Stops counting toward platoon totals. Their own entries aren't touched. */
-export function leave() {
-	link = null;
-	emit();
+/** Stops counting toward group totals. Their own entries aren't touched. */
+export async function leavePlatoon() {
+	await api('/api/join', { method: 'DELETE' });
+	set({ link: null, loaded: true, error: null });
 }
 
+/** `{ link, loaded, error }`, refreshed each time a screen using it opens. */
 export function usePlatoon() {
-	return useSyncExternalStore(subscribe, () => link);
+	const current = useSyncExternalStore(subscribe, () => state);
+	useEffect(() => {
+		refreshPlatoon();
+	}, []);
+	return current;
 }
