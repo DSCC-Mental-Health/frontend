@@ -33,13 +33,21 @@
 					"imageWidth": 76
 				}
 			],
-			"expo-secure-store"
+			"expo-secure-store",
+			"@sentry/react-native"
 		],
 		"experiments": {
 			"reactCompiler": true
 		},
 		"ios": {
 			"bundleIdentifier": "com.anonymous.dscc-mental-health"
+		},
+		"owner": "dscc-mental-health",
+		"extra": {
+			"router": {},
+			"eas": {
+				"projectId": "5488fb99-9b3c-42d9-865a-a7cdadcdfee0"
+			}
 		}
 	}
 }

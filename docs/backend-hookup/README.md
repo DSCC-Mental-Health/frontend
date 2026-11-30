@@ -6,7 +6,7 @@ A running record of every change made while connecting the Steady app
 Express + Supabase). Each change to Clerk, Supabase or either repo gets an
 entry here when it is made.
 
-Last updated: 15 Nov 2026.
+Last updated: 30 Nov 2026.
 
 ## Where things stand
 
@@ -17,12 +17,15 @@ Last updated: 15 Nov 2026.
 | Database uses Clerk user ids | Done and tested (change 2) |
 | Clerk added as a provider in Supabase | Done by Jovan in the dashboard (change 3). Not yet proven with a real token |
 | Clerk tables closed to the public API | Done and checked (change 4) |
-| Backend API verifies Clerk tokens | Code written and tested, **not committed** (changes 5 and 6). Both Clerk keys in `.env` are valid |
+| Backend API verifies Clerk tokens | Code written and tested (changes 5 and 6), now on the backend's `main` and running on Render. Render's `CLERK_JWT_KEY` set by Jovan on 30 Nov (a made-up token now gets 401 `INVALID_TOKEN`). Not yet tried with a real sign-in. Both Clerk keys in the local `.env` are valid |
 | End-to-end smoke test with a real token | **Passed** (run by Jovan, 14 Nov): Clerk token → API → Supabase |
 | Joining a company with a code | Built and tested in pieces (change 8): database, backend routes, app screens. **Not committed, and the screens not yet seen working signed in** |
-| App calls the API | Started (changes 7 and 8): API helper; Support, Urgent help and the join screens use the backend. **Not committed.** Check-ins, journal, tools, milestones and insights still use in-memory data |
+| App calls the API | Started (changes 7 and 8): API helper; Support, Urgent help and the join screens use the backend. Committed on `feature/api-client`, **not merged into `main`**. Check-ins, journal, tools, milestones and insights still use in-memory data |
+| Web version hosted | Preview on Expo Hosting, pointed at the Render backend (change 10). Signed-in use not yet tried |
 
-Nothing is committed in either repo.
+The backend's Clerk work is merged into its `main`. In this repo it is on
+`feature/api-client`, which is not merged into `main` (and `main` does not
+build: see change 10).
 
 The step-by-step plan is on the
 [migration board](https://claude.ai/artifact/CGZnfcSPk4uFmibPkb4epA)
@@ -36,6 +39,8 @@ The step-by-step plan is on the
 | Clerk application | `app_38vKRYbZ25Wk7NlftJ27DAG7oh4` ("My Application") |
 | Clerk instance | Development only: `ins_38vKRXDUrclCviASfSy9hWjlVVc`, domain `hip-mastodon-90.clerk.accounts.dev` |
 | Backend repo (local) | `../backend`, branch `main` |
+| Backend, hosted | Render: `https://mental-health-app-backend-ecwi.onrender.com` (all routes under `/api`) |
+| Web app, hosted | Expo Hosting project `@dscc-mental-health/dscc-mental-health`, id `5488fb99-9b3c-42d9-865a-a7cdadcdfee0`. Preview addresses `https://steady-dscc--<id>.expo.app`; production would be `https://steady-dscc.expo.app` (not deployed) |
 
 No secrets are written in this file. Keys live in each repo's `.env`.
 
@@ -923,6 +928,62 @@ columns.
 - **Left out on purpose:** the Supabase secret-key incident from change 6.
   It is in this log only.
 
+### Change 10: Web version on Expo Hosting, pointed at the Render backend
+
+- **When:** 30 Nov 2026
+- **Where:** this repo, branch `feature/api-client`; Expo (team account
+  `dscc-mental-health`). **Not committed.**
+- **Why:** to put the web version online, talking to the backend Jovan runs
+  on Render.
+
+What was done:
+
+1. Switched this repo's checkout from `main` to `feature/api-client`.
+   `main` does not build: after merging `feature/support` and
+   `feature/milestone-reflections`, `src/app/reflect/[id].jsx` both imports
+   the shared `Callout` and declares its own. `feature/api-client` already
+   removes the local one.
+2. `npx eas-cli@latest init --non-interactive --force` created the Expo
+   project `@dscc-mental-health/dscc-mental-health`. `app.json` gained
+   `owner`, `extra.eas.projectId` and `extra.router` (`eas init` also
+   re-indented the file with spaces; tabs were put back).
+3. **New file `.env.production`** with `EXPO_PUBLIC_API_URL` set to the
+   Render address. `npx expo export` reads it; `npx expo start` does not, so
+   local development still uses `localhost:3000`. It holds no secret.
+4. `npx expo export --platform web --clear`, then
+   `npx eas-cli@latest deploy`. `--clear` matters: without it Metro reused
+   a cached bundle built before the address existed.
+
+Before and after:
+
+| | Before | After |
+|---|---|---|
+| Web version | Only on this computer | Preview at `https://steady-dscc--qbep0zirhn.expo.app` (an earlier preview without the API address is `--90eaxgmeyl`) |
+| Backend address in web builds | None (the app fell back to bundled support data) | The Render address |
+
+- **Checked:** the site loads, including opening a page directly
+  (`/urgent-help`) and the login screen; Clerk starts on that address
+  (development instance); no console errors. From the deployed page, a call
+  to Render comes back with Render's JSON (CORS allows it). Render's `/`
+  answers, `/api/join` answers 401 `UNAUTHENTICATED` (so the join routes
+  are deployed), and an unknown route 404 `NOT_FOUND`.
+- **Found:** Render has **no Clerk key**. A made-up token gets 503
+  `AUTH_UNAVAILABLE`; the same token against this code with any key set gets
+  401 `INVALID_TOKEN` (checked locally). Until `CLERK_JWT_KEY` is set on
+  Render, nothing signed in works there, from the web or the phone.
+- **Not checked:** signing in on the web and using the API as a signed-in
+  user (needs the Render key first, and a sign-in by Jovan).
+- **Fixed the same day:** Jovan set `CLERK_JWT_KEY` on Render. A made-up
+  token now gets 401 `INVALID_TOKEN`.
+- **Then found:** a real sign-in on the web passed Clerk on Render but got
+  500 `DATABASE_ERROR` "Could not load your account" (the
+  `my_membership()` call in `authenticate`). Cause: the Supabase project
+  **DSCC was paused** (status `INACTIVE`), as free projects are after about
+  a week without activity. Restoring it is a dashboard job for Jovan.
+- **Undo:** delete `.env.production`; remove `owner` and `extra` from
+  `app.json`; deployments can be deleted on the Expo dashboard
+  (Hosting → Deployments).
+
 ### Other things created
 
 | What | Where | Notes |
@@ -930,7 +991,8 @@ columns.
 | Migration board | [claude.ai artifact](https://claude.ai/artifact/CGZnfcSPk4uFmibPkb4epA) | 29 cards in 8 phases, updated after each change |
 | `005_clerk_user_ids.sql`, `006_lock_clerk_foreign_tables.sql`, `007_join_codes.sql` | Backend repo, `db/migrations/` | Untracked, not committed |
 | `dev_join_codes.sql` | Backend repo, `db/seeds/` | Sample companies and codes. Untracked |
-| This log | `docs/backend-hookup/README.md` in this repo | Not committed |
+| This log | `docs/backend-hookup/README.md` in this repo | Committed on `feature/api-client`; later entries not committed |
+| Expo project and web previews | [expo.dev](https://expo.dev/accounts/dscc-mental-health/projects/dscc-mental-health) | Change 10 |
 
 
 ## Found but not changed
@@ -995,22 +1057,29 @@ These were seen along the way. Nothing was done about them.
 
 In order:
 
-1. **Rotate the Supabase secret key** (Jovan), if not done yet: see the
+1. **Restore the Supabase project** (Jovan): Supabase dashboard → DSCC →
+   Restore project. It pauses again after about a week with no database
+   activity on the free plan.
+2. **Sign in on the web preview and use the API** (Jovan):
+   `https://steady-dscc--qbep0zirhn.expo.app`, log in, open Support, then
+   Settings → Your platoon and enter `BRAVO-P3-S2-7K2Q`. A failure here
+   points at Render's Supabase variables.
+3. **Merge `feature/api-client` into `main`** in this repo: `main` does not
+   build until then (change 10).
+4. **Rotate the Supabase secret key** (Jovan), if not done yet: see the
    incident note in change 6. Put the new value in
    `SUPABASE_SERVICE_ROLE_KEY`.
-2. **Commit the backend changes** (migrations 005 and 006, changes 5 and 6) when
-   reviewed. Nothing is committed in either repo.
-3. **Remove the test account from the "Jaguar" organization** in the Clerk
+5. **Remove the test account from the "Jaguar" organization** in the Clerk
    dashboard.
-4. **Try joining in the app** (Jovan): backend running, Settings → Your
+6. **Try joining in the app** (Jovan): backend running, Settings → Your
    platoon, enter `BRAVO-P3-S2-7K2Q`. Expect "✓ Bravo Company · Platoon 3 ·
    Section 2 found", then Join, then the Your platoon screen. Also try a
    wrong code, and Leave.
-5. **Review, commit and push the Documentation repo** (change 9), then add
+7. **Review, commit and push the Documentation repo** (change 9), then add
    `api-reference/openapi.yaml` as a specification in GitBook.
-6. **Talk to the teammate building check-ins and journal** (item 7 under
+8. **Talk to the teammate building check-ins and journal** (item 7 under
    Found but not changed) before more is built on Supabase logins.
-7. Continue with the board: tools from the API, then milestones and BMT
+9. Continue with the board: tools from the API, then milestones and BMT
    dates from events (phase 3). Both now work for a joined account.
 
 ## How this log is kept
