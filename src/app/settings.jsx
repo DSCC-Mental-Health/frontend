@@ -7,6 +7,7 @@ import { CALM } from '@/constants/colors';
 import { GUTTER } from '@/constants/layout';
 import { shortPlatoonName, usePlatoon } from '@/data/platoon-store';
 import { useAiSummaries } from '@/lib/ai-summaries';
+import { api } from '@/lib/api';
 import { cancelDailyReminder } from '@/lib/reminders';
 import { useAuth, useUser } from '@clerk/expo';
 import { Redirect, useRouter } from 'expo-router';
@@ -118,6 +119,79 @@ function LogOutSheet({ visible, busy, onConfirm, onCancel }) {
 	);
 }
 
+/**
+ * Delete account confirm. No Figma frame yet, so it follows the log-out sheet
+ * (node 274:44) with the journal delete sheet's danger button.
+ */
+function DeleteAccountSheet({ visible, busy, error, onConfirm, onCancel }) {
+	return (
+		<Sheet visible={visible} onClose={onCancel} dismissable={!busy}>
+			<Text className="font-inter-bold text-title-sm text-ink">
+				Delete your account?
+			</Text>
+
+			<View className="h-3" />
+
+			<Text className="w-full font-inter text-callout text-ink-muted">
+				This deletes your check-ins, journal entries, reflections, tool
+				history, insights and platoon link, then your login. It can&rsquo;t be
+				undone.
+			</Text>
+
+			<View className="h-5" />
+
+			<View className="w-full gap-1 overflow-hidden rounded-lg border-2 border-danger bg-danger-surface px-4 py-4">
+				<Text className="font-inter-semibold text-subhead text-ink">
+					Your unit isn&rsquo;t told
+				</Text>
+				<Text className="w-full font-inter text-footnote text-ink-muted">
+					Nobody is notified. If you join Steady again later, you start fresh.
+				</Text>
+			</View>
+
+			{error ? (
+				<>
+					<View className="h-3" />
+					<Text
+						accessibilityRole="alert"
+						className="w-full font-inter-semibold text-footnote text-danger"
+					>
+						{error}
+					</Text>
+				</>
+			) : null}
+
+			<View className="h-5" />
+
+			<Button
+				label="Delete account"
+				tone="danger"
+				busy={busy}
+				busyLabel="Deleting…"
+				onPress={onConfirm}
+			/>
+
+			<View className="h-3" />
+
+			<Button
+				label="Cancel"
+				tone="secondary"
+				disabled={busy}
+				onPress={onCancel}
+			/>
+		</Sheet>
+	);
+}
+
+/** What to show when DELETE /api/me fails. */
+function deleteErrorMessage(error) {
+	// The server is older than this screen (no such route yet).
+	if (error?.code === 'NOT_FOUND') {
+		return "Account deletion isn't available yet. Try again later.";
+	}
+	return error?.message ?? "Couldn't delete your account. Check your connection and try again.";
+}
+
 export default function SettingsScreen() {
 	const padding = useScreenPadding({ bottom: 20, bottomGap: 8 });
 	const router = useRouter();
@@ -153,18 +227,23 @@ export default function SettingsScreen() {
 		setDeleteBusy(true);
 		setDeleteError(null);
 		try {
-			await user.delete();
-			await cancelDailyReminder();
-			router.replace('/');
+			// The backend deletes every row of theirs, then their Clerk user.
+			// Calling Clerk's user.delete() here instead would leave the rows.
+			await api('/api/me', { method: 'DELETE' });
 		} catch (error) {
-			// e.g. self-deletion is switched off in the Clerk dashboard, or Clerk
-			// wants the password confirmed again first.
-			setDeleteError(
-				error?.errors?.[0]?.longMessage ??
-					"Couldn't delete your account. Check your connection and try again.",
-			);
+			// Safe to tap again: a retry deletes whatever is left.
+			setDeleteError(deleteErrorMessage(error));
 			setDeleteBusy(false);
+			return;
 		}
+
+		// The account is gone. Tidy up this phone; a failure here changes nothing.
+		await cancelDailyReminder().catch(() => {});
+		// The Clerk user no longer exists, so this may fail; it still clears the
+		// session stored on the phone.
+		await signOut().catch(() => {});
+		setDeleting(false);
+		router.replace('/');
 	}
 
 	return (
@@ -199,14 +278,17 @@ export default function SettingsScreen() {
 					gap: 24,
 				}}
 			>
-				{/* Email and Change password have no frames yet, so they do nothing. */}
+				{/* Email has no frame yet, so it does nothing. */}
 				<Section title="ACCOUNT">
 					<ListRow
 						label="Email"
 						value={user?.primaryEmailAddress?.emailAddress}
 						onPress={() => {}}
 					/>
-					<ListRow label="Change password" onPress={() => {}} />
+					<ListRow
+						label="Change password"
+						onPress={() => router.push('/change-password')}
+					/>
 				</Section>
 
 				<Section title="PLATOON">
@@ -226,11 +308,21 @@ export default function SettingsScreen() {
 
 				<View className="flex-1" />
 
-				<Button
-					label="Log out"
-					tone="secondary"
-					onPress={() => setConfirming(true)}
-				/>
+				<View className="w-full gap-3">
+					<Button
+						label="Log out"
+						tone="secondary"
+						onPress={() => setConfirming(true)}
+					/>
+					<Button
+						label="Delete account"
+						tone="dangerOutline"
+						onPress={() => {
+							setDeleteError(null);
+							setDeleting(true);
+						}}
+					/>
+				</View>
 			</ScrollView>
 
 			<LogOutSheet
@@ -238,6 +330,14 @@ export default function SettingsScreen() {
 				busy={busy}
 				onConfirm={handleLogOut}
 				onCancel={() => setConfirming(false)}
+			/>
+
+			<DeleteAccountSheet
+				visible={deleting}
+				busy={deleteBusy}
+				error={deleteError}
+				onConfirm={handleDelete}
+				onCancel={() => setDeleting(false)}
 			/>
 		</View>
 	);

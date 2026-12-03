@@ -6,7 +6,7 @@ A running record of every change made while connecting the Steady app
 Express + Supabase). Each change to Clerk, Supabase or either repo gets an
 entry here when it is made.
 
-Last updated: 30 Nov 2026.
+Last updated: 3 Dec 2026.
 
 ## Where things stand
 
@@ -22,6 +22,8 @@ Last updated: 30 Nov 2026.
 | Joining a company with a code | Built and tested in pieces (change 8): database, backend routes, app screens. **Not committed, and the screens not yet seen working signed in** |
 | App calls the API | Started (changes 7 and 8): API helper; Support, Urgent help and the join screens use the backend. Committed on `feature/api-client`, **not merged into `main`**. Check-ins, journal, tools, milestones and insights still use in-memory data |
 | Web version hosted | Preview on Expo Hosting, pointed at the Render backend (change 10). Signed-in use not yet tried |
+| Team documentation | Brought up to date with Render, Expo Hosting and Sentry (change 11). **Not committed** |
+| Account deletion and password change | Written and backend-tested (change 12). **Not committed; migration 008 not applied; Render needs `CLERK_SECRET_KEY`** |
 
 The backend's Clerk work is merged into its `main`. In this repo it is on
 `feature/api-client`, which is not merged into `main` (and `main` does not
@@ -984,6 +986,101 @@ Before and after:
   `app.json`; deployments can be deleted on the Expo dashboard
   (Hosting → Deployments).
 
+### Change 11: Team documentation updated for Render, Expo Hosting and Sentry
+
+- **When:** 3 Dec 2026
+- **Where:** the `Documentation` repo (`../Documentation`). **Not committed,
+  not pushed,** so the GitBook site is unchanged until it is. Nothing in
+  this repo changed apart from this entry.
+- **Why:** the site still said the backend was "not deployed yet", that the
+  Clerk work was "on Jovan's machine and not pushed", and had nothing on the
+  web version or Sentry. Since then the backend's `api-change` branch was
+  merged into its `main` (30 Nov, pull request #2) and runs on Render, and
+  `feature/api-client` here gained Expo Hosting (change 10) and Sentry
+  (commit `bc3e5db`, 30 Nov).
+
+| File | Change |
+|---|---|
+| `backend/README.md` | Production base URL is the Render address; CORS "planned" names the Expo Hosting origin instead of Vercel; open decision 1 mentions Render |
+| `backend/whats-built.md` | "Not on GitHub yet" warning replaced: merged into `main` and on Render. Both base URLs. `/debug-sentry` flagged as live on Render. Note that only `feature/api-client` calls the API. `GET /health` added to "Not built anywhere". Checked date 3 Dec |
+| `backend/getting-started.md` | **New section** "The hosted backend on Render" (`#render`): address, settings the repo needs, which variables matter on Render (`CLERK_JWT_KEY`, `CLERK_AUTHORIZED_PARTIES` must list the Expo origin if set), three checks without signing in, and the Supabase pause / Render sleep warning. A `curl` example against Render |
+| `backend/calling-the-api-from-the-app.md` | Status line (pushed, not merged; `main` doesn't build). `.env.production` and the Render address in the address table. **New sections** "The hosted web version" (`#hosted`: Expo project, preview and production addresses, deploy commands, no `eas.json`) and "Crash reporting with Sentry" (`#sentry`: variables and the privacy rules in `src/lib/sentry.js`) |
+| `backend/changelog.md` | Status note updated to 3 Dec. **New section** "16–30 Nov 2026" with what to do, changes 8–11 (merge, Render, Expo Hosting, Sentry) and what was found |
+| `api-reference/openapi.yaml` | Render added as the first server; date in the description |
+
+The docs give `https://steady-dscc--5rbda2v1sc.expo.app` as the latest web preview, matching Still to do.
+
+- **Checked:** every link between pages points at a real page and heading
+  (script); `openapi.yaml` still parses; the `Callout` clash on `main` and
+  the merge of pull request #2 were read from git.
+- **Not checked:** the Render and Expo addresses were not reachable from
+  where this was written, so their state is taken from change 10. Render's
+  build settings and plan are not in either repo; the docs give what the
+  repo needs and say to confirm them in the dashboard.
+- **Left as it was:** `api-reference/SUMMARY.md` still points at the
+  sample "petstore" spec (step 7 of Still to do).
+- **Undo:** `git checkout -- .` in the Documentation repo.
+
+### Change 12: Delete account and change password
+
+- **When:** 3 Dec 2026
+- **Where:** backend repo, this repo (`feature/api-client`) and the
+  `Documentation` repo. **Nothing committed. Migration 008 is written but
+  not applied to Supabase.**
+- **Why:** Settings had a `handleDelete` that called Clerk's
+  `user.delete()` but no button to reach it, and that call would have left
+  every database row of the user's behind, keyed by a Clerk id that no
+  longer exists. "Change password" did nothing.
+- **Decision: `DELETE /api/me`, not a Clerk `user.deleted` webhook.** The
+  route deletes the data as the signed-in user (row-level security's
+  `requesting_user_id()`, no service role) and the app can show a real
+  error and retry. A webhook would need a new public endpoint, Svix
+  signature checks, a signing secret and a service-role delete, and only
+  adds cover for users deleted by hand in the Clerk dashboard.
+- **Decision: no backend route for passwords.** Clerk's
+  `user.updatePassword()` does it; the backend never sees a password.
+
+**Backend**
+
+| File | Change |
+|---|---|
+| `db/migrations/008_delete_my_account.sql` | **New.** `delete_my_account()`: `SECURITY DEFINER`, acts only for `requesting_user_id()`, deletes the caller's rows in `journal_entries`, `daily_checkins`, `tool_sessions`, `handoff_requests`, `insights`, `onboarding_preferences`, `profiles`, `join_code_attempts`, `company_recruits`, `commanders` (cascades `company_commanders`), then `insight_state`; clears `created_by` on `companies` and `join_codes`. Returns the row count. Execute revoked from `public, anon`, granted to `authenticated` |
+| `src/services/accountService.js` | **New.** `deleteMe`: refuses with 503 `ACCOUNT_DELETE_UNAVAILABLE` before touching data if there is no `CLERK_SECRET_KEY`; runs `delete_my_account()`; then deletes the Clerk user. Clerk 404 counts as done; any other Clerk failure is 502 `ACCOUNT_DELETE_INCOMPLETE` (safe to retry). Rejects any body key |
+| `src/routes/me.js` | **New.** `DELETE /me`, `authenticate` only (recruits, commanders and unjoined users can all delete) |
+| `src/lib/clerk.js` | `createClerkAdmin(config)`: Clerk Backend API client with `deleteUser`, or `null` without a secret key |
+| `src/routes/index.js` | Registers the service (`account`) and `meRoutes`; `clerkAdmin` can be overridden in tests |
+| `src/app.js` | Route list comment |
+| `test/me.test.js` | **New.** 7 tests: happy path, Clerk 404, Clerk 500 → 502, database error stops before Clerk, no secret key → 503 with nothing deleted, `userId` in body → 400, no token → 401 |
+| `.env.example` | `CLERK_SECRET_KEY` comment says `DELETE /api/me` needs it |
+
+**This repo**
+
+| File | Change |
+|---|---|
+| `src/app/settings.jsx` | **Delete account** button (outlined danger, under Log out) and a confirm sheet (no Figma frame; follows X2). Calls `DELETE /api/me` instead of `user.delete()`; on success cancels the reminder, signs out (errors ignored, the user is gone) and goes to `/`. A 404 from an older server shows "isn't available yet". **Change password** row now opens `/change-password` |
+| `src/app/change-password.jsx` | **New** (no Figma frame; reuses the W1 layout like `forgot-password.jsx`). Current, new and confirm fields; checks the two match and differ from the current one; `user.updatePassword({ currentPassword, newPassword, signOutOfOtherSessions: true })`. Users without a password are only asked for the new one. Clerk errors go under the field named in `meta.paramName`, else a banner. Success screen says other devices were logged out |
+
+**Documentation repo:** `settings-data-export-and-deletion.md` rewritten
+(request, response, errors, order of deletion, why not a webhook, password
+section); `whats-built.md` moves `DELETE /me` to Built (14 built, 13
+planned); `errors.md` gains an Account table; `database.md` and
+`changelog.md` say 009 is the next migration; `getting-started.md` says
+`CLERK_SECRET_KEY` is needed for `DELETE /me`; `changelog.md` gains
+"3 Dec 2026" with changes 12 and 13; `openapi.yaml` gains `DELETE /me`.
+
+- **Checked:** backend `npm test`, 32 of 32 pass. `createClerkAdmin`
+  builds a client with `users.deleteUser`. Both screens parse (Babel).
+  `openapi.yaml` still parses. Table list for the function taken from the
+  live database's columns, foreign keys and triggers (read-only).
+- **Not checked:** the SQL function has not been run (the dry run in a
+  rolled-back transaction was blocked); the app was not bundled or run
+  (`expo export` can't load the macOS `lightningcss` binary from where this
+  was written). Nothing tried signed in.
+- **Before it works on Render:** apply migration 008, add
+  `CLERK_SECRET_KEY` on Render, deploy the backend.
+- **Undo:** delete the new files; `git checkout --` the changed ones in
+  each repo. If 008 was applied: `drop function public.delete_my_account();`.
+
 ### Other things created
 
 | What | Where | Notes |
@@ -1075,11 +1172,16 @@ In order:
    platoon, enter `BRAVO-P3-S2-7K2Q`. Expect "✓ Bravo Company · Platoon 3 ·
    Section 2 found", then Join, then the Your platoon screen. Also try a
    wrong code, and Leave.
-7. **Review, commit and push the Documentation repo** (change 9), then add
-   `api-reference/openapi.yaml` as a specification in GitBook.
+7. **Review, commit and push the Documentation repo** (changes 9, 11 and 12),
+   then add `api-reference/openapi.yaml` as a specification in GitBook.
 8. **Talk to the teammate building check-ins and journal** (item 7 under
    Found but not changed) before more is built on Supabase logins.
-9. Continue with the board: tools from the API, then milestones and BMT
+9. **Account deletion (change 12):** apply
+   `backend/db/migrations/008_delete_my_account.sql`, add
+   `CLERK_SECRET_KEY` on Render, then with a throwaway account try
+   Settings → Change password and Settings → Delete account, and check its
+   rows are gone in Supabase.
+10. Continue with the board: tools from the API, then milestones and BMT
    dates from events (phase 3). Both now work for a joined account.
 
 ## How this log is kept
