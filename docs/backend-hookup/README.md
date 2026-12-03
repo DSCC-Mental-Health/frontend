@@ -1061,7 +1061,7 @@ In order:
    Restore project. It pauses again after about a week with no database
    activity on the free plan.
 2. **Sign in on the web preview and use the API** (Jovan):
-   `https://steady-dscc--qbep0zirhn.expo.app`, log in, open Support, then
+   `https://steady-dscc--5rbda2v1sc.expo.app` (latest preview), log in, open Support, then
    Settings → Your platoon and enter `BRAVO-P3-S2-7K2Q`. A failure here
    points at Render's Supabase variables.
 3. **Merge `feature/api-client` into `main`** in this repo: `main` does not
