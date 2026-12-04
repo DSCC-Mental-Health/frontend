@@ -1,5 +1,9 @@
 # Backend hookup log
 
+> **Moved.** From change 14 (3 Dec 2026) this log is kept in the
+> Documentation repo, at `frontend/backend-hookup-log.md`. This file stops
+> at change 13 and is not updated any more.
+
 A running record of every change made while connecting the Steady app
 (this repo: Expo + Clerk) to the backend
 ([DSCC-Mental-Health/backend](https://github.com/DSCC-Mental-Health/backend):
@@ -23,7 +27,8 @@ Last updated: 3 Dec 2026.
 | App calls the API | Started (changes 7 and 8): API helper; Support, Urgent help and the join screens use the backend. Committed on `feature/api-client`, **not merged into `main`**. Check-ins, journal, tools, milestones and insights still use in-memory data |
 | Web version hosted | Preview on Expo Hosting, pointed at the Render backend (change 10). Signed-in use not yet tried |
 | Team documentation | Brought up to date with Render, Expo Hosting and Sentry (change 11). **Not committed** |
-| Account deletion and password change | Written and backend-tested (change 12). **Not committed; migration 008 not applied; Render needs `CLERK_SECRET_KEY`** |
+| Account deletion and password change | Written and backend-tested (change 12). **Not committed. Migration 008 applied to Supabase 3 Dec. Render needs `CLERK_SECRET_KEY`** |
+| Frontend docs in the Documentation repo | New `frontend/` space with a copy of this log (change 13). **Not committed** |
 
 The backend's Clerk work is merged into its `main`. In this repo it is on
 `feature/api-client`, which is not merged into `main` (and `main` does not
@@ -1025,8 +1030,8 @@ The docs give `https://steady-dscc--5rbda2v1sc.expo.app` as the latest web previ
 
 - **When:** 3 Dec 2026
 - **Where:** backend repo, this repo (`feature/api-client`) and the
-  `Documentation` repo. **Nothing committed. Migration 008 is written but
-  not applied to Supabase.**
+  `Documentation` repo. **Nothing committed.** Migration 008 was applied to
+  Supabase on 3 Dec (see Checked).
 - **Why:** Settings had a `handleDelete` that called Clerk's
   `user.delete()` but no button to reach it, and that call would have left
   every database row of the user's behind, keyed by a Clerk id that no
@@ -1072,14 +1077,47 @@ planned); `errors.md` gains an Account table; `database.md` and
   builds a client with `users.deleteUser`. Both screens parse (Babel).
   `openapi.yaml` still parses. Table list for the function taken from the
   live database's columns, foreign keys and triggers (read-only).
-- **Not checked:** the SQL function has not been run (the dry run in a
-  rolled-back transaction was blocked); the app was not bundled or run
+- **Checked after applying 008:** `delete_my_account()` exists in the live
+  database, is `SECURITY DEFINER` with `search_path=public`, executable by
+  `authenticated` and not by `anon`. It does not appear in Supabase's
+  migration list (applied outside `apply_migration`).
+- **Not checked:** the function has not been called with real rows (the
+  dry run was never run); the app was not bundled or run
   (`expo export` can't load the macOS `lightningcss` binary from where this
   was written). Nothing tried signed in.
-- **Before it works on Render:** apply migration 008, add
-  `CLERK_SECRET_KEY` on Render, deploy the backend.
+- **Before it works on Render:** add `CLERK_SECRET_KEY` on Render and
+  deploy the backend (migration 008 is already applied).
 - **Undo:** delete the new files; `git checkout --` the changed ones in
   each repo. If 008 was applied: `drop function public.delete_my_account();`.
+
+### Change 13: This log and a frontend section added to the Documentation repo
+
+- **When:** 3 Dec 2026
+- **Where:** the `Documentation` repo, and this file. **Nothing committed.**
+- **Why:** the team documentation (GitBook) had only a backend space. The
+  frontend's only doc, this log, lived in this repo alone.
+- **How:** a new `frontend/` space in the Documentation repo, laid out like
+  `backend/`:
+
+| File | Change |
+|---|---|
+| `frontend/README.md` | **New.** What the app is built with, which branch has the API work, how to run it, where it runs (Expo Hosting, Render, Sentry) |
+| `frontend/SUMMARY.md` | **New.** Table of contents for the space |
+| `frontend/backend-hookup-log.md` | **New.** A copy of this file with a GitBook description and a note that this file is the source |
+| `gitbook-docs.yaml` | Adds the `frontend` space next to `backend` |
+| `backend/README.md` | Links to the new Frontend space |
+
+- **Keeping them in step:** this file stays the source. After each new
+  entry here, copy it to `frontend/backend-hookup-log.md` in the
+  Documentation repo, keeping that file's description and note at the top.
+- **Left as it was:** the frontend repo's own `README.md` (its
+  `npm run -web` typo is fixed only in the Documentation copy, as
+  `npm run web`).
+- **Checked:** `gitbook-docs.yaml` still parses; the copy matches this file
+  below its note.
+- **Undo:** delete `frontend/` in the Documentation repo and
+  `git checkout -- gitbook-docs.yaml backend/README.md` there (that also
+  drops other uncommitted edits to `backend/README.md`, if any).
 
 ### Other things created
 
@@ -1089,6 +1127,7 @@ planned); `errors.md` gains an Account table; `database.md` and
 | `005_clerk_user_ids.sql`, `006_lock_clerk_foreign_tables.sql`, `007_join_codes.sql` | Backend repo, `db/migrations/` | Untracked, not committed |
 | `dev_join_codes.sql` | Backend repo, `db/seeds/` | Sample companies and codes. Untracked |
 | This log | `docs/backend-hookup/README.md` in this repo | Committed on `feature/api-client`; later entries not committed |
+| Copy of this log | `frontend/backend-hookup-log.md` in the Documentation repo | Change 13. Not committed |
 | Expo project and web previews | [expo.dev](https://expo.dev/accounts/dscc-mental-health/projects/dscc-mental-health) | Change 10 |
 
 
@@ -1172,13 +1211,12 @@ In order:
    platoon, enter `BRAVO-P3-S2-7K2Q`. Expect "✓ Bravo Company · Platoon 3 ·
    Section 2 found", then Join, then the Your platoon screen. Also try a
    wrong code, and Leave.
-7. **Review, commit and push the Documentation repo** (changes 9, 11 and 12),
+7. **Review, commit and push the Documentation repo** (changes 9, 11, 12 and 13),
    then add `api-reference/openapi.yaml` as a specification in GitBook.
 8. **Talk to the teammate building check-ins and journal** (item 7 under
    Found but not changed) before more is built on Supabase logins.
-9. **Account deletion (change 12):** apply
-   `backend/db/migrations/008_delete_my_account.sql`, add
-   `CLERK_SECRET_KEY` on Render, then with a throwaway account try
+9. **Account deletion (change 12):** add `CLERK_SECRET_KEY` on Render
+   (migration 008 is applied), then with a throwaway account try
    Settings → Change password and Settings → Delete account, and check its
    rows are gone in Supabase.
 10. Continue with the board: tools from the API, then milestones and BMT
@@ -1191,5 +1229,7 @@ In order:
   before and after, how it was checked, and how to undo it.
 - [Where things stand](#where-things-stand) and
   [Still to do](#still-to-do) are updated in the same edit.
+- After each edit, copy this file to `frontend/backend-hookup-log.md` in
+  the Documentation repo, below that file's description and note (change 13).
 - Read-only checks are not listed one by one. What they found goes under
   [Found but not changed](#found-but-not-changed).

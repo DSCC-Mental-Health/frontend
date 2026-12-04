@@ -4,6 +4,7 @@ import Button from '@/components/ui/Button';
 import ListRow from '@/components/ui/ListRow';
 import useScreenPadding from '@/components/ui/useScreenPadding';
 import { CALM } from '@/constants/colors';
+import { isDemoUser } from '@/constants/demo';
 import { GUTTER } from '@/constants/layout';
 import { shortPlatoonName, usePlatoon } from '@/data/platoon-store';
 import { useAiSummaries } from '@/lib/ai-summaries';
@@ -208,6 +209,10 @@ export default function SettingsScreen() {
 	if (!authLoaded || !userLoaded) return null;
 	if (!isSignedIn) return <Redirect href="/login" />;
 
+	// Everyone trying the app shares the demo account, so nobody can lock the
+	// others out of it or delete it. The backend refuses DELETE /api/me too.
+	const demo = isDemoUser(user);
+
 	async function handleLogOut() {
 		setBusy(true);
 		try {
@@ -285,10 +290,12 @@ export default function SettingsScreen() {
 						value={user?.primaryEmailAddress?.emailAddress}
 						onPress={() => {}}
 					/>
-					<ListRow
-						label="Change password"
-						onPress={() => router.push('/change-password')}
-					/>
+					{demo ? null : (
+						<ListRow
+							label="Change password"
+							onPress={() => router.push('/change-password')}
+						/>
+					)}
 				</Section>
 
 				<Section title="PLATOON">
@@ -314,14 +321,21 @@ export default function SettingsScreen() {
 						tone="secondary"
 						onPress={() => setConfirming(true)}
 					/>
-					<Button
-						label="Delete account"
-						tone="dangerOutline"
-						onPress={() => {
-							setDeleteError(null);
-							setDeleting(true);
-						}}
-					/>
+					{demo ? (
+						<Text className="w-full text-center font-inter text-footnote text-ink-muted">
+							This is the shared demo account, so its password can&rsquo;t be
+							changed and it can&rsquo;t be deleted.
+						</Text>
+					) : (
+						<Button
+							label="Delete account"
+							tone="dangerOutline"
+							onPress={() => {
+								setDeleteError(null);
+								setDeleting(true);
+							}}
+						/>
+					)}
 				</View>
 			</ScrollView>
 

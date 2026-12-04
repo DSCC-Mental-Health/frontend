@@ -2,6 +2,7 @@ import AuthScreen, { ErrorBanner } from '@/components/auth/AuthScreen';
 import Field from '@/components/auth/Field';
 import Button from '@/components/ui/Button';
 import Callout from '@/components/ui/Callout';
+import { isDemoUser } from '@/constants/demo';
 import { useAuth, useUser } from '@clerk/expo';
 import { Redirect, useRouter } from 'expo-router';
 import { useRef, useState } from 'react';
@@ -48,6 +49,8 @@ export default function ChangePasswordScreen() {
 
 	if (!authLoaded || !userLoaded) return null;
 	if (!isSignedIn) return <Redirect href="/login" />;
+	// The shared demo account keeps its password (Settings hides the row).
+	if (isDemoUser(user)) return <Redirect href="/settings" />;
 
 	const hasPassword = user?.passwordEnabled !== false;
 

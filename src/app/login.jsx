@@ -5,6 +5,8 @@ import AuthScreen, {
 import Field from '@/components/auth/Field';
 import useAuthErrors from '@/components/auth/useAuthErrors';
 import Button from '@/components/ui/Button';
+import TextButton from '@/components/ui/TextButton';
+import { DEMO_ACCOUNT } from '@/constants/demo';
 import { useSignIn } from '@clerk/expo';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useRef, useState } from 'react';
@@ -23,6 +25,38 @@ function LoggedOutBanner() {
 	);
 }
 
+/**
+ * "Just looking?" hint with the shared demo account's login, so people can
+ * see how the app works without signing up. Its button fills both fields.
+ */
+function DemoAccountHint({ onUse }) {
+	return (
+		<View className="w-full gap-1 overflow-hidden rounded-md bg-calm-surface px-4 py-3">
+			<Text className="w-full font-inter-semibold text-body text-calm-strong">
+				Just looking? Try the demo account
+			</Text>
+			<Text selectable className="w-full font-inter text-footnote text-ink">
+				Email: {DEMO_ACCOUNT.email}
+			</Text>
+			<Text selectable className="w-full font-inter text-footnote text-ink">
+				Password: {DEMO_ACCOUNT.password}
+			</Text>
+			<Text className="w-full font-inter text-footnote text-ink-muted">
+				It&rsquo;s shared with everyone trying the app, so don&rsquo;t put
+				anything personal in it.
+			</Text>
+			<View className="h-2" />
+			<View className="w-full flex-row">
+				<TextButton
+					label="Fill in demo login"
+					variant="linkStrong"
+					onPress={onUse}
+				/>
+			</View>
+		</View>
+	);
+}
+
 export default function LogInScreen() {
 	const router = useRouter();
 	const { loggedOut } = useLocalSearchParams();
@@ -36,6 +70,12 @@ export default function LogInScreen() {
 	const submitting = fetchStatus === 'fetching';
 	const canSubmit = Boolean(email.trim() && password);
 	const banner = attempt.banner(['identifier', 'password']);
+
+	function fillDemoLogin() {
+		attempt.clear();
+		setEmail(DEMO_ACCOUNT.email);
+		setPassword(DEMO_ACCOUNT.password);
+	}
 
 	async function handleLogIn() {
 		if (!canSubmit || submitting) return;
@@ -68,6 +108,13 @@ export default function LogInScreen() {
 			title="Welcome back"
 			body="Pick up where you left off. Nothing you’ve written has gone anywhere."
 		>
+			{DEMO_ACCOUNT.enabled ? (
+				<>
+					<DemoAccountHint onUse={fillDemoLogin} />
+					<View className="h-6" />
+				</>
+			) : null}
+
 			<Field
 				label="Email"
 				value={email}
