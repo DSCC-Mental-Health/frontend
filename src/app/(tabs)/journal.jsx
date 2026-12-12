@@ -14,6 +14,7 @@ import {
 	kindLabel,
 	timeLabel,
 	useJournal,
+	useJournalStatus,
 } from '@/data/journal-store';
 import { Image } from 'expo-image';
 import { useLocalSearchParams, useRouter } from 'expo-router';
@@ -95,8 +96,34 @@ function EntryCard({ entry, onPress }) {
 	);
 }
 
+/**
+ * One line on where entries are kept, when that isn't simply "saved": still
+ * loading, a load that failed, or an account the backend doesn't keep entries
+ * for yet (not in a company). Null otherwise, including the demo account.
+ */
+function storageNotice({ mode, loaded, error }) {
+	if (mode === 'local') {
+		return 'Entries stay on this phone until the app closes. Join your platoon in Settings to keep them.';
+	}
+	if (mode !== 'remote') return null;
+	if (error) return error;
+	if (!loaded) return 'Loading your journal…';
+	return null;
+}
+
+function Notice({ text }) {
+	if (!text) return null;
+	return (
+		<View className="w-full overflow-hidden rounded-md bg-surface-muted px-4 py-3">
+			<Text accessibilityRole="alert" className="w-full font-inter text-footnote text-ink">
+				{text}
+			</Text>
+		</View>
+	);
+}
+
 /** M2 Journal empty (node 27:82). */
-function Empty({ onWrite }) {
+function Empty({ onWrite, notice }) {
 	const padding = useScreenPadding();
 
 	return (
@@ -111,8 +138,15 @@ function Empty({ onWrite }) {
 				Journal
 			</Text>
 
+			{notice ? (
+				<>
+					<View className="h-4" />
+					<Notice text={notice} />
+				</>
+			) : null}
+
 			{/* 60px (node 27:86) — not on Tailwind v3's spacing scale. */}
-			<View style={{ height: 60 }} />
+			<View style={{ height: notice ? 24 : 60 }} />
 
 			<View className="w-full items-center gap-4 overflow-hidden rounded-lg bg-surface-muted px-6 py-7">
 				{/* The frame's empty square (node 27:88) read as a missing image. */}
@@ -168,6 +202,7 @@ export default function JournalScreen() {
 	const router = useRouter();
 	const entries = useJournal();
 	const checkins = useCheckins();
+	const notice = storageNotice(useJournalStatus());
 	const [filter, setFilter] = useState('All');
 	// null when the search field is closed.
 	const [query, setQuery] = useState(null);
@@ -177,7 +212,7 @@ export default function JournalScreen() {
 
 	const write = () => router.push('/write');
 
-	if (entries.length === 0) return <Empty onWrite={write} />;
+	if (entries.length === 0) return <Empty onWrite={write} notice={notice} />;
 
 	const inDay = dayDate
 		? entries.filter((e) => dayKey(e.createdAt) === day)
@@ -232,6 +267,13 @@ export default function JournalScreen() {
 					{entries.length} {entries.length === 1 ? 'entry' : 'entries'} · Only
 					you can read these
 				</Text>
+
+				{notice ? (
+					<>
+						<View className="h-3" />
+						<Notice text={notice} />
+					</>
+				) : null}
 
 				<View className="h-4" />
 

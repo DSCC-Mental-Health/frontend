@@ -1,4 +1,6 @@
 import DiscardSheet from '@/components/DiscardSheet';
+import FollowUpConsent from '@/components/journal/FollowUpConsent';
+import FollowUpStep from '@/components/journal/FollowUpStep';
 import AnswerBox from '@/components/ui/AnswerBox';
 import Button from '@/components/ui/Button';
 import Eyebrow from '@/components/ui/Eyebrow';
@@ -13,13 +15,19 @@ import {
 	MOOD_CHIP_TEXT,
 	PROMPTS,
 } from '@/data/check-in-prompts';
-import { add as addCheckin, attachEntry } from '@/data/checkin-store';
+import {
+	add as addCheckin,
+	useCheckinStatus,
+	useCheckins,
+	whenSaved,
+} from '@/data/checkin-store';
 import { bmtDay, partOfDay } from '@/data/dates';
 import { add as addJournalEntry } from '@/data/journal-store';
 import { findTool } from '@/data/tools';
+import { useFollowUpChoice } from '@/lib/ai-follow-ups';
 import { Image } from 'expo-image';
 import { useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useState } from 'react';
 import {
 	BackHandler,
 	KeyboardAvoidingView,
@@ -113,58 +121,72 @@ function Saved({ onDone, onOpenTool }) {
 }
 
 /**
- * Check-in journalling flow — L1/L2 (node 22:2, 22:33), L3 (22:115) and L4 (23:2).
+ * Check-in journalling flow — L1 (node 22:2), L3 (22:115) and L4 (23:2).
  *
  * The mood is already logged when this opens (Home records it on tap and
- * passes `?checkin=<id>`). Everything here is optional writing: saving adds a
- * journal entry linked to that check-in; closing keeps the mood either way.
+ * passes `?checkin=<id>`). Everything here is optional writing: saving adds
+ * one journal entry, with one prompt, linked to that check-in; closing keeps
+ * the mood either way.
+ *
+ * The frames' second question (L2, node 22:33) is now the AI follow-up: with
+ * "Ask me a follow-up question" on, saving asks the backend for one question
+ * about what was written, which they can answer or skip.
  */
 export default function CheckInScreen() {
 	const padding = useScreenPadding({ bottom: 20, bottomGap: 8 });
 	const router = useRouter();
 	const navigation = useNavigation();
 	const { mood: moodParam, checkin: checkinParam } = useLocalSearchParams();
-
-	const mood = PROMPTS[moodParam] ? moodParam : 'Mixed';
-	const bank = PROMPTS[mood];
+	const checkins = useCheckins();
+	const { mode, error: checkinError } = useCheckinStatus();
 
 	// Opened some other way than Home's chips: record the mood here, once.
-	const checkinId = useRef(typeof checkinParam === 'string' ? checkinParam : null);
+	// One check-in a day, so this is today's if there already is one.
+	const [checkinId, setCheckinId] = useState(
+		typeof checkinParam === 'string' ? checkinParam : null,
+	);
+	const asked = PROMPTS[moodParam] ? moodParam : 'Mixed';
 	useEffect(() => {
-		if (!checkinId.current) checkinId.current = addCheckin(mood).id;
-	}, [mood]);
+		if (!checkinId) setCheckinId(addCheckin(asked).id);
+	}, [checkinId, asked]);
 
-	const [step, setStep] = useState(0);
-	const [saved, setSaved] = useState(false);
+	// Today's mood is the check-in's, which can differ from the chip if they'd
+	// already checked in (on another phone, say).
+	const checkin = checkins.find((c) => c.id === checkinId);
+	const mood = checkin?.mood && PROMPTS[checkin.mood] ? checkin.mood : asked;
+	const bank = PROMPTS[mood];
+
+	const [step, setStep] = useState('write'); // write | followUp | saved
 	const [confirmingClose, setConfirmingClose] = useState(false);
-	const [answers, setAnswers] = useState(['', '']);
-	// Index into `bank` for each step. Step 2 never repeats step 1's question.
-	const [prompts, setPrompts] = useState([0, 1]);
+	const [answer, setAnswer] = useState('');
+	const [promptIndex, setPromptIndex] = useState(0);
+	const [saving, setSaving] = useState(false);
+	const [saveError, setSaveError] = useState(null);
+	const [entry, setEntry] = useState(null);
+	const [followUp, setFollowUp] = useFollowUpChoice();
 
-	const text = answers[step];
-	const dirty = answers.some((a) => a.trim().length > 0);
-	const question = bank[prompts[step]];
-	// Step 1 can swap with any other prompt; step 2 only with ones step 1 didn't use.
-	const canCycle = step === 0 ? bank.length > 1 : bank.length > 2;
+	// Follow-ups need the backend; the demo account and accounts not in a
+	// company keep entries on the phone only.
+	const canFollowUp = mode === 'remote';
+	const asksFollowUp = canFollowUp && followUp;
+
+	const dirty = step === 'write' && answer.trim().length > 0;
+	const question = bank[promptIndex % bank.length];
 
 	// Once there's writing, swiping the sheet down would lose it, so that goes
 	// through the same confirm as Close.
 	useEffect(() => {
-		navigation.setOptions({ gestureEnabled: !dirty || saved });
-	}, [navigation, dirty, saved]);
+		navigation.setOptions({ gestureEnabled: !dirty && !saving });
+	}, [navigation, dirty, saving]);
 
 	useEffect(() => {
-		if (!dirty || saved) return undefined;
+		if (!dirty) return undefined;
 		const sub = BackHandler.addEventListener('hardwareBackPress', () => {
 			setConfirmingClose(true);
 			return true;
 		});
 		return () => sub.remove();
-	}, [dirty, saved]);
-
-	function setText(value) {
-		setAnswers((prev) => prev.map((a, i) => (i === step ? value : a)));
-	}
+	}, [dirty]);
 
 	function dismiss() {
 		setConfirmingClose(false);
@@ -173,50 +195,40 @@ export default function CheckInScreen() {
 	}
 
 	function close() {
+		if (saving) return;
 		if (dirty) setConfirmingClose(true);
 		else dismiss();
 	}
 
-	/** Saves whatever was written as one entry; with nothing written, just closes. */
-	function finish(final = answers) {
-		const parts = final
-			.map((t, i) => ({ prompt: bank[prompts[i]], text: t.trim() }))
-			.filter((part) => part.text.length > 0);
-
-		if (parts.length === 0) return dismiss();
-
-		// TODO: replace the in-memory stores with the journal and check-in APIs.
-		const entry = addJournalEntry({ kind: 'prompted', mood, parts });
-		if (checkinId.current) attachEntry(checkinId.current, entry.id);
+	/** Saves what was written as one entry; with nothing written, just closes. */
+	async function finish() {
+		const text = answer.trim();
 		setConfirmingClose(false);
-		setSaved(true);
-	}
+		if (!text) return dismiss();
+		if (saving) return;
 
-	/** "Skip" skips only the current question. */
-	function skip() {
-		if (step === 0) {
-			setStep(1);
-			return;
+		setSaving(true);
+		setSaveError(null);
+		try {
+			// The check-in may still be on its way to the server.
+			const saved = checkinId ? await whenSaved(checkinId) : null;
+			const created = await addJournalEntry({
+				kind: 'prompted',
+				mood,
+				parts: [{ prompt: question, text }],
+				checkinId: saved?.id ?? null,
+				aiFollowUpConsent: asksFollowUp,
+			});
+			setEntry(created);
+			setStep(asksFollowUp ? 'followUp' : 'saved');
+		} catch (error) {
+			setSaveError(error?.message ?? "Couldn't save your entry. Try again.");
+		} finally {
+			setSaving(false);
 		}
-		const final = [answers[0], ''];
-		setAnswers(final);
-		finish(final);
 	}
 
-	function cyclePrompt() {
-		setPrompts(([p0, p1]) => {
-			if (step === 0) {
-				const next = (p0 + 1) % bank.length;
-				// Step 2 takes the first prompt step 1 isn't using.
-				const follow = bank.findIndex((_, i) => i !== next);
-				return [next, follow];
-			}
-			const free = bank.map((_, i) => i).filter((i) => i !== p0 && i !== p1);
-			return [p0, free.find((i) => i > p1) ?? free[0] ?? p1];
-		});
-	}
-
-	if (saved) {
+	if (step === 'saved') {
 		return (
 			<Saved
 				onDone={dismiss}
@@ -227,7 +239,44 @@ export default function CheckInScreen() {
 		);
 	}
 
-	const isFollowUp = step === 1;
+	const header = (
+		<>
+			<View className="h-6" />
+
+			{/* Names the task and keeps the mood in view on every step. */}
+			<View className="w-full flex-row items-center justify-between gap-3">
+				<Text accessibilityRole="header" className="flex-1 font-inter-semibold text-body text-ink">
+					{partOfDay(new Date())} check-in
+				</Text>
+				<View className={`overflow-hidden rounded-full px-3 py-2 ${MOOD_CHIP_BG[mood]}`}>
+					{/* Bold: white on orange/teal only passes as bold text. */}
+					<Text className={`font-inter-bold text-subhead ${MOOD_CHIP_TEXT[mood]}`}>
+						Today: {mood}
+					</Text>
+				</View>
+			</View>
+
+			<View className="h-4" />
+		</>
+	);
+
+	if (step === 'followUp') {
+		return (
+			<KeyboardAvoidingView
+				className="flex-1 bg-canvas"
+				behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+			>
+				<View className="flex-1 px-5" style={padding}>
+					<View className="w-full flex-row items-center justify-between">
+						<TextButton label="Close" onPress={() => setStep('saved')} />
+						<StepDots step={1} />
+						<View className="w-11" />
+					</View>
+					<FollowUpStep entry={entry} header={header} onDone={() => setStep('saved')} />
+				</View>
+			</KeyboardAvoidingView>
+		);
+	}
 
 	return (
 		<KeyboardAvoidingView
@@ -238,13 +287,10 @@ export default function CheckInScreen() {
 				<View className="w-full flex-row items-center justify-between">
 					<TextButton label="Close" onPress={close} />
 
-					<StepDots step={step} />
+					{asksFollowUp ? <StepDots step={0} /> : null}
 
-					<TextButton
-						label="Skip"
-						accessibilityLabel="Skip this question"
-						onPress={skip}
-					/>
+					{/* Nothing to skip to without a follow-up: Close does the same. */}
+					<View className="w-11" />
 				</View>
 
 				<ScrollView
@@ -254,49 +300,31 @@ export default function CheckInScreen() {
 					showsVerticalScrollIndicator={false}
 					contentContainerStyle={{ flexGrow: 1 }}
 				>
-					<View className="h-6" />
+					{header}
 
-					{/* Names the task and keeps the mood in view on every step. */}
-					<View className="w-full flex-row items-center justify-between gap-3">
-						<Text
-							accessibilityRole="header"
-							className="flex-1 font-inter-semibold text-body text-ink"
-						>
-							{partOfDay(new Date())} check-in
-						</Text>
-						<View className={`overflow-hidden rounded-full px-3 py-2 ${MOOD_CHIP_BG[mood]}`}>
-							{/* Bold: white on orange/teal only passes as bold text. */}
-							<Text className={`font-inter-bold text-subhead ${MOOD_CHIP_TEXT[mood]}`}>
-								Today: {mood}
+					<Text className="w-full font-inter text-body text-ink-muted">
+						Thanks for logging that. Want to say a bit more?
+					</Text>
+
+					{checkinError ? (
+						<>
+							<View className="h-3" />
+							<Text accessibilityRole="alert" className="w-full font-inter-semibold text-footnote text-danger">
+								{checkinError} Anything you write here is still saved.
 							</Text>
-						</View>
-					</View>
-
-					<View className="h-4" />
-
-					{isFollowUp ? (
-						<View className="w-full gap-2 overflow-hidden rounded-md bg-surface-muted px-4 py-3">
-							<Eyebrow>YOU WROTE</Eyebrow>
-							<Text className="w-full font-inter text-subhead text-ink-muted">
-								{answers[0].trim() || '—'}
-							</Text>
-						</View>
-					) : (
-						<Text className="w-full font-inter text-body text-ink-muted">
-							Thanks for logging that. Want to say a bit more?
-						</Text>
-					)}
+						</>
+					) : null}
 
 					<View className="h-5" />
 
 					<QuestionCard question={question} />
 
-					{canCycle ? (
+					{bank.length > 1 ? (
 						<>
 							<View className="h-3" />
 							<Pressable
 								accessibilityRole="button"
-								onPress={cyclePrompt}
+								onPress={() => setPromptIndex((i) => (i + 1) % bank.length)}
 								className="min-h-11 justify-center self-start overflow-hidden rounded-full border border-hairline bg-white px-4 active:opacity-80"
 							>
 								<Text className="font-inter-medium text-subhead text-ink">
@@ -309,41 +337,51 @@ export default function CheckInScreen() {
 					<View className="h-4" />
 
 					<AnswerBox
-						value={text}
-						onChangeText={setText}
+						value={answer}
+						onChangeText={setAnswer}
 						accessibilityLabel={question}
-						placeholder={
-							isFollowUp ? 'Type here, or skip this one.' : 'Type here. A sentence is enough.'
-						}
+						placeholder="Type here. A sentence is enough."
 						maxLength={MAX_CHARS}
 					/>
+
+					{canFollowUp ? (
+						<>
+							<View className="h-3" />
+							<FollowUpConsent value={followUp} onChange={setFollowUp} disabled={saving} />
+						</>
+					) : null}
+
+					{saveError ? (
+						<>
+							<View className="h-3" />
+							<Text accessibilityRole="alert" className="w-full font-inter-semibold text-footnote text-danger">
+								{saveError}
+							</Text>
+						</>
+					) : null}
 
 					<View className="min-h-4 flex-1" />
 				</ScrollView>
 
-				{/* The same buttons whether or not they've started typing. */}
 				<Text className="w-full text-center font-inter text-footnote text-ink-muted">
-					{isFollowUp
-						? "One more question, then you're done."
-						: 'Only you can read this. You can delete it anytime.'}
+					Only you can read this. You can delete it anytime.
 				</Text>
 
 				<View className="h-3" />
 
-				<Button label="Save entry" disabled={!dirty} onPress={() => finish()} />
-
-				{isFollowUp ? null : (
-					<>
-						<View className="h-3" />
-						<Button label="Next question" tone="secondary" onPress={() => setStep(1)} />
-					</>
-				)}
+				<Button
+					label="Save entry"
+					disabled={!dirty}
+					busy={saving}
+					busyLabel="Saving…"
+					onPress={finish}
+				/>
 			</View>
 
 			<DiscardSheet
 				visible={confirmingClose}
 				body="Your mood is already logged. This is only about the words."
-				onSave={() => finish()}
+				onSave={finish}
 				onDiscard={dismiss}
 				onKeep={() => setConfirmingClose(false)}
 			/>

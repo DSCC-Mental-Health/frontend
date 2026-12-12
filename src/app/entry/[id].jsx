@@ -6,7 +6,6 @@ import TextButton from '@/components/ui/TextButton';
 import useScreenPadding from '@/components/ui/useScreenPadding';
 import { INK_FAINT } from '@/constants/colors';
 import { GUTTER } from '@/constants/layout';
-import { detachEntry } from '@/data/checkin-store';
 import {
 	bmtDay,
 	dayLabel,
@@ -41,7 +40,7 @@ function PromptCard({ label, prompt }) {
 }
 
 /** M5 Delete confirm (node 29:54). */
-function DeleteSheet({ visible, onConfirm, onCancel }) {
+function DeleteSheet({ visible, onConfirm, onCancel, deleting, error }) {
 	return (
 		<Sheet visible={visible} onClose={onCancel}>
 			<Text className="w-full font-inter-bold text-title-sm text-ink">
@@ -71,7 +70,22 @@ function DeleteSheet({ visible, onConfirm, onCancel }) {
 
 			<View className="h-5" />
 
-			<Button label="Delete entry" tone="danger" onPress={onConfirm} />
+			{error ? (
+				<>
+					<Text accessibilityRole="alert" className="w-full font-inter-semibold text-footnote text-danger">
+						{error}
+					</Text>
+					<View className="h-3" />
+				</>
+			) : null}
+
+			<Button
+				label="Delete entry"
+				tone="danger"
+				busy={deleting}
+				busyLabel="Deleting…"
+				onPress={onConfirm}
+			/>
 
 			<View className="h-3" />
 
@@ -86,6 +100,10 @@ function DeleteSheet({ visible, onConfirm, onCancel }) {
  * Edit has no frame: it turns each answer into a text field in place, keeping
  * the questions as they were asked. Cancel drops the changes — that's what
  * people expect from Cancel, so it doesn't ask.
+ *
+ * A saved entry has one question and its answer, plus the AI follow-up
+ * question if one was asked; an unanswered follow-up can be answered here
+ * with Edit.
  */
 export default function EntryScreen() {
 	const padding = useScreenPadding({ bottom: 16, bottomGap: 8 });
@@ -98,6 +116,8 @@ export default function EntryScreen() {
 	const [leaving, setLeaving] = useState(false);
 	// Draft answers while editing; null when not editing.
 	const [draft, setDraft] = useState(null);
+	const [busy, setBusy] = useState(false);
+	const [error, setError] = useState(null);
 
 	if (!isLoaded) return null;
 	if (!isSignedIn) return <Redirect href="/login" />;
@@ -114,23 +134,42 @@ export default function EntryScreen() {
 	if (!entry) return leaving ? null : <Redirect href="/journal" />;
 
 	const editing = draft !== null;
-	const canSaveEdit = editing && draft.some((t) => t.trim().length > 0);
+	// The entry's own text can't be emptied (delete it instead); a follow-up
+	// answer can.
+	const canSaveEdit = editing && draft[0].trim().length > 0 && !busy;
 
-	function handleDelete() {
-		setLeaving(true);
-		setConfirming(false);
-		remove(entry.id);
-		// The mood check-in stays; it just no longer points at this entry.
-		detachEntry(entry.id);
-		back();
+	async function handleDelete() {
+		if (busy) return;
+		setBusy(true);
+		setError(null);
+		try {
+			// The mood check-in stays; only the entry pointed at it.
+			await remove(entry.id);
+			setLeaving(true);
+			setConfirming(false);
+			back();
+		} catch (err) {
+			setError(err?.message ?? "Couldn't delete it. Try again.");
+		} finally {
+			setBusy(false);
+		}
 	}
 
-	function saveEdit() {
-		update(
-			entry.id,
-			draft.map((t) => t.trim()),
-		);
-		setDraft(null);
+	async function saveEdit() {
+		if (!canSaveEdit) return;
+		setBusy(true);
+		setError(null);
+		try {
+			await update(
+				entry.id,
+				draft.map((t) => t.trim()),
+			);
+			setDraft(null);
+		} catch (err) {
+			setError(err?.message ?? "Couldn't save your changes. Try again.");
+		} finally {
+			setBusy(false);
+		}
 	}
 
 	return (
@@ -145,9 +184,15 @@ export default function EntryScreen() {
 				>
 					{editing ? (
 						<>
-							<TextButton label="Cancel" onPress={() => setDraft(null)} />
 							<TextButton
-								label="Save"
+								label="Cancel"
+								onPress={() => {
+									setDraft(null);
+									setError(null);
+								}}
+							/>
+							<TextButton
+								label={busy ? 'Saving…' : 'Save'}
 								variant="navStrong"
 								disabled={!canSaveEdit}
 								onPress={saveEdit}
@@ -193,7 +238,7 @@ export default function EntryScreen() {
 							<View key={i} className="w-full gap-4">
 								{part.prompt ? (
 									<PromptCard
-										label={i === 0 ? 'YOU WERE ASKED' : 'FOLLOW-UP'}
+										label={part.followUp || i > 0 ? 'FOLLOW-UP' : 'YOU WERE ASKED'}
 										prompt={part.prompt}
 									/>
 								) : null}
@@ -205,7 +250,7 @@ export default function EntryScreen() {
 												setDraft((prev) => prev.map((t, j) => (j === i ? value : t)))
 											}
 											accessibilityLabel={part.prompt ?? 'Your entry'}
-											placeholder="Type here."
+											placeholder={part.followUp ? 'Type an answer, or leave it empty.' : 'Type here.'}
 											placeholderTextColor={INK_FAINT}
 											multiline
 											autoFocus={i === 0}
@@ -213,14 +258,27 @@ export default function EntryScreen() {
 											className="min-h-24 w-full p-0 font-inter text-body text-ink"
 										/>
 									</View>
-								) : (
+								) : part.text ? (
 									<Text className="w-full font-inter text-body text-ink">
 										{part.text}
+									</Text>
+								) : (
+									<Text className="w-full font-inter text-subhead text-ink-faint">
+										Not answered. Tap Edit to answer it.
 									</Text>
 								)}
 							</View>
 						))}
 					</View>
+
+					{error && !confirming ? (
+						<>
+							<View className="h-4" />
+							<Text accessibilityRole="alert" className="w-full font-inter-semibold text-footnote text-danger">
+								{error}
+							</Text>
+						</>
+					) : null}
 
 					<View className="min-h-6 flex-1" />
 
@@ -250,7 +308,12 @@ export default function EntryScreen() {
 			<DeleteSheet
 				visible={confirming}
 				onConfirm={handleDelete}
-				onCancel={() => setConfirming(false)}
+				onCancel={() => {
+					setConfirming(false);
+					setError(null);
+				}}
+				deleting={busy}
+				error={error}
 			/>
 		</KeyboardAvoidingView>
 	);

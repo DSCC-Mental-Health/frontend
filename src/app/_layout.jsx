@@ -2,6 +2,7 @@ import '@/global.css';
 // First, so errors from everything below are reported.
 import { Sentry } from '@/lib/sentry';
 
+import DataSync from '@/components/DataSync';
 import { ClerkProvider } from '@clerk/expo';
 import { tokenCache } from '@clerk/expo/token-cache';
 
@@ -41,6 +42,7 @@ function RootLayout() {
 			publishableKey={process.env.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY}
 			tokenCache={tokenCache}
 		>
+			<DataSync />
 			<SafeAreaProvider>
 				<Stack screenOptions={{ headerShown: false }}>
 					<Stack.Screen name="check-in" options={{ presentation: 'modal' }} />

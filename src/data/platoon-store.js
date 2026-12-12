@@ -1,4 +1,5 @@
 import { api } from '@/lib/api';
+import { refreshData } from './session';
 import { useEffect, useSyncExternalStore } from 'react';
 
 /**
@@ -110,6 +111,8 @@ export async function joinPlatoon(code) {
 	const data = await api('/api/join', { method: 'POST', body: { code } });
 	const link = toLink(data.link);
 	set({ link, loaded: true, error: null });
+	// The backend keeps check-ins and journal entries for enrolled recruits only.
+	refreshData();
 	return link;
 }
 
@@ -117,6 +120,7 @@ export async function joinPlatoon(code) {
 export async function leavePlatoon() {
 	await api('/api/join', { method: 'DELETE' });
 	set({ link: null, loaded: true, error: null });
+	refreshData();
 }
 
 /** `{ link, loaded, error }`, refreshed each time a screen using it opens. */

@@ -1,12 +1,15 @@
 import DiscardSheet from '@/components/DiscardSheet';
+import FollowUpConsent from '@/components/journal/FollowUpConsent';
+import FollowUpStep from '@/components/journal/FollowUpStep';
 import Eyebrow from '@/components/ui/Eyebrow';
 import TextButton from '@/components/ui/TextButton';
 import useScreenPadding from '@/components/ui/useScreenPadding';
 import { INK_FAINT } from '@/constants/colors';
 import { GUTTER } from '@/constants/layout';
 import { PROMPTS } from '@/data/check-in-prompts';
-import { add } from '@/data/journal-store';
+import { add, fetchPrompt, useJournalStatus } from '@/data/journal-store';
 import { HOME_PROMPT } from '@/data/tools';
+import { useFollowUpChoice } from '@/lib/ai-follow-ups';
 import { useAuth } from '@clerk/expo';
 import { Redirect, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
@@ -24,10 +27,12 @@ import {
 /** Every prompt in the L5 bank, for "Give me a question instead". */
 const BANK = Object.values(PROMPTS).flat();
 
-function SuggestionRow({ label, onPress }) {
+function SuggestionRow({ label, onPress, disabled = false }) {
 	return (
 		<Pressable
 			accessibilityRole="button"
+			accessibilityState={{ disabled }}
+			disabled={disabled}
 			onPress={onPress}
 			className="min-h-11 w-full justify-center overflow-hidden rounded-md border border-hairline bg-white px-4 py-3 active:opacity-80"
 		>
@@ -44,6 +49,11 @@ function SuggestionRow({ label, onPress }) {
  * Picking a suggestion attaches it as the entry's prompt, which turns it into a
  * prompted entry; the frame doesn't specify this, so it's a stated assumption.
  * The Worry list and Three good things tools open it with `?prompt=` preset.
+ * "Give me a question instead" asks the backend (`GET /journal/prompt`) when
+ * entries are saved there, and falls back to the app's own bank.
+ *
+ * With "Ask me a follow-up question" on, saving shows the AI follow-up
+ * (components/journal/FollowUpStep) before closing.
  */
 export default function WriteScreen() {
 	const padding = useScreenPadding({ bottom: 16, bottomGap: 8 });
@@ -57,14 +67,22 @@ export default function WriteScreen() {
 		typeof promptParam === 'string' && promptParam ? promptParam : null,
 	);
 	const [confirmingClose, setConfirmingClose] = useState(false);
+	const [saving, setSaving] = useState(false);
+	const [saveError, setSaveError] = useState(null);
+	const [fetchingPrompt, setFetchingPrompt] = useState(false);
+	// Set once saved with the follow-up on: shows the follow-up question.
+	const [savedEntry, setSavedEntry] = useState(null);
+	const [followUp, setFollowUp] = useFollowUpChoice();
+	const { mode } = useJournalStatus();
+	const canFollowUp = mode === 'remote';
 
-	const canSave = text.trim().length > 0;
+	const canSave = text.trim().length > 0 && !savedEntry;
 
 	// Swiping the sheet down or Android back would lose the writing, so both go
 	// through the same "Keep what you wrote?" confirm as Cancel.
 	useEffect(() => {
-		navigation.setOptions({ gestureEnabled: !canSave });
-	}, [navigation, canSave]);
+		navigation.setOptions({ gestureEnabled: !canSave && !saving });
+	}, [navigation, canSave, saving]);
 
 	useEffect(() => {
 		if (!canSave) return undefined;
@@ -89,19 +107,56 @@ export default function WriteScreen() {
 		else dismiss();
 	}
 
-	function save() {
-		if (!canSave) return;
-		add({
-			kind: prompt ? 'prompted' : 'free',
-			mood: null,
-			parts: [prompt ? { prompt, text: text.trim() } : { text: text.trim() }],
-		});
-		dismiss();
+	async function save() {
+		setConfirmingClose(false);
+		if (!canSave || saving) return;
+		const asksFollowUp = canFollowUp && followUp;
+		setSaving(true);
+		setSaveError(null);
+		try {
+			const entry = await add({
+				kind: prompt ? 'prompted' : 'free',
+				mood: null,
+				parts: [prompt ? { prompt, text: text.trim() } : { text: text.trim() }],
+				aiFollowUpConsent: asksFollowUp,
+			});
+			if (asksFollowUp) setSavedEntry(entry);
+			else dismiss();
+		} catch (error) {
+			// Keep the writing on screen so nothing is lost.
+			setSaveError(error?.message ?? "Couldn't save your entry. Try again.");
+		} finally {
+			setSaving(false);
+		}
 	}
 
-	function pickQuestion() {
+	async function pickQuestion() {
+		setFetchingPrompt(true);
+		const fromServer = await fetchPrompt();
+		setFetchingPrompt(false);
+		if (fromServer && fromServer !== prompt) {
+			setPrompt(fromServer);
+			return;
+		}
 		const others = BANK.filter((q) => q !== prompt);
 		setPrompt(others[Math.floor(Math.random() * others.length)]);
+	}
+
+	if (savedEntry) {
+		return (
+			<KeyboardAvoidingView
+				className="flex-1 bg-canvas"
+				behavior={Platform.OS === 'ios' ? 'padding' : undefined}
+			>
+				<View className="flex-1" style={{ ...padding, paddingHorizontal: GUTTER }}>
+					<View className="w-full flex-row items-center justify-between">
+						<TextButton label="Close" onPress={dismiss} />
+					</View>
+					<View className="h-6" />
+					<FollowUpStep entry={savedEntry} onDone={dismiss} />
+				</View>
+			</KeyboardAvoidingView>
+		);
 	}
 
 	return (
@@ -115,7 +170,12 @@ export default function WriteScreen() {
 					style={{ paddingHorizontal: GUTTER }}
 				>
 					<TextButton label="Cancel" onPress={cancel} />
-					<TextButton label="Save" variant="navStrong" disabled={!canSave} onPress={save} />
+					<TextButton
+						label={saving ? 'Saving…' : 'Save'}
+						variant="navStrong"
+						disabled={!canSave || saving}
+						onPress={save}
+					/>
 				</View>
 
 				<ScrollView
@@ -179,6 +239,25 @@ export default function WriteScreen() {
 						/>
 					</View>
 
+					{canFollowUp ? (
+						<>
+							<View className="h-3" />
+							<FollowUpConsent value={followUp} onChange={setFollowUp} disabled={saving} />
+						</>
+					) : null}
+
+					{saveError ? (
+						<>
+							<View className="h-3" />
+							<Text
+								accessibilityRole="alert"
+								className="w-full font-inter-semibold text-footnote text-danger"
+							>
+								{saveError}
+							</Text>
+						</>
+					) : null}
+
 					<View className="h-4" />
 
 					<Text
@@ -191,7 +270,11 @@ export default function WriteScreen() {
 					<View className="h-3" />
 
 					<View className="w-full gap-2">
-						<SuggestionRow label="Give me a question instead" onPress={pickQuestion} />
+						<SuggestionRow
+							label={fetchingPrompt ? 'Finding a question…' : 'Give me a question instead'}
+							disabled={fetchingPrompt}
+							onPress={pickQuestion}
+						/>
 						<SuggestionRow label={HOME_PROMPT} onPress={() => setPrompt(HOME_PROMPT)} />
 					</View>
 

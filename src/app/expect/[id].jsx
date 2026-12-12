@@ -96,7 +96,7 @@ export default function ExpectScreen() {
 			{ prompt: "What's on your mind about it?", text: concerns.join(', ') },
 		].filter((part) => part.text);
 
-		// TODO: replace the in-memory journal store with the journal API.
+		// Kept in memory only: the journal API has no place for these answers yet.
 		addJournalEntry({
 			kind: 'expectation',
 			milestoneId: milestone.id,

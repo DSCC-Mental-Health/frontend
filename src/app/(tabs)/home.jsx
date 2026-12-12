@@ -9,6 +9,7 @@ import {
 	add as addCheckin,
 	describe,
 	latestToday,
+	useCheckinStatus,
 	useCheckins,
 	weekOf,
 } from '@/data/checkin-store';
@@ -150,6 +151,7 @@ export default function HomeScreen() {
 	const { user } = useUser();
 	const router = useRouter();
 	const checkins = useCheckins();
+	const { mode, loaded: checkinsLoaded, error: checkinError } = useCheckinStatus();
 	const entries = useJournal();
 	// The prompt sheet is a modal, so it must not open while another tab is showing.
 	const focused = useIsFocused();
@@ -188,14 +190,26 @@ export default function HomeScreen() {
 		'?';
 
 	// The mood is logged on tap, before any writing; the check-in screen only
-	// adds words to it.
+	// adds words to it. One check-in a day: once there is one, the card shows
+	// it and offers writing about it instead of the chips.
 	function logMood(mood) {
 		const checkin = addCheckin(mood);
 		router.push({
 			pathname: '/check-in',
-			params: { mood, checkin: checkin.id },
+			params: { mood: checkin.mood, checkin: checkin.id },
 		});
 	}
+
+	function writeAboutToday() {
+		router.push({
+			pathname: '/check-in',
+			params: { mood: latest.mood, checkin: latest.id },
+		});
+	}
+
+	// Until the backend has said whether there's a check-in today, the chips
+	// wait, so a tap can't race the answer.
+	const waiting = mode === 'remote' && !checkinsLoaded && !checkinError;
 
 	return (
 		<View className="flex-1 bg-canvas">
@@ -264,43 +278,54 @@ export default function HomeScreen() {
 						accessibilityRole="header"
 						className="w-full font-inter-bold text-headline text-white"
 					>
-						{latest ? 'Check in again?' : 'How’s today been?'}
+						{latest ? `Today: ${latest.mood}` : 'How’s today been?'}
 					</Text>
 					<Text className="w-full font-inter text-footnote text-white">
 						{latest
-							? `You logged "${latest.mood.toLowerCase()}" at ${timeLabel(latest.createdAt)}. Things can shift.`
-							: 'One tap is enough. Writing more is up to you.'}
+							? `You checked in at ${timeLabel(latest.createdAt)}. That's today's check-in done; you can still write about it.`
+							: waiting
+								? 'Loading today’s check-in…'
+								: 'One tap is enough. Writing more is up to you.'}
 					</Text>
-					<View
-						className={`w-full flex-row gap-2 ${chipsWrap ? 'flex-wrap' : ''}`}
-					>
-						{MOODS.map((label) => {
-							const current = latest?.mood === label;
-							return (
+					{latest ? (
+						<Pressable
+							accessibilityRole="button"
+							accessibilityHint="Opens a question about today"
+							onPress={writeAboutToday}
+							className="min-h-11 w-full items-center justify-center overflow-hidden rounded-md bg-white px-4 py-3 active:opacity-80"
+						>
+							<Text className="font-inter-semibold text-footnote text-ink">
+								Write about today
+							</Text>
+						</Pressable>
+					) : (
+						<View
+							className={`w-full flex-row gap-2 ${chipsWrap ? 'flex-wrap' : ''}`}
+						>
+							{MOODS.map((label) => (
 								<Pressable
 									key={label}
 									accessibilityRole="button"
 									accessibilityLabel={`Log ${label}`}
-									accessibilityHint={
-										current ? 'Your latest check-in today' : undefined
-									}
-									accessibilityState={{ selected: current }}
+									accessibilityState={{ disabled: waiting }}
+									disabled={waiting}
 									onPress={() => logMood(label)}
-									className={`min-h-11 items-center justify-center overflow-hidden rounded-md px-1 py-3 active:opacity-80 ${
+									className={`min-h-11 items-center justify-center overflow-hidden rounded-md bg-white px-1 py-3 active:opacity-80 ${
 										chipsWrap ? 'basis-[47%] grow' : 'flex-1'
-									} ${current ? 'bg-ink' : 'bg-white'}`}
+									} ${waiting ? 'opacity-60' : ''}`}
 								>
-									<Text
-										className={`font-inter-semibold text-footnote ${
-											current ? 'text-white' : 'text-ink'
-										}`}
-									>
+									<Text className="font-inter-semibold text-footnote text-ink">
 										{label}
 									</Text>
 								</Pressable>
-							);
-						})}
-					</View>
+							))}
+						</View>
+					)}
+					{checkinError ? (
+						<Text accessibilityRole="alert" className="w-full font-inter-semibold text-footnote text-white">
+							{checkinError}
+						</Text>
+					) : null}
 				</View>
 
 				<View className="h-5" />

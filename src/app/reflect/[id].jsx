@@ -9,7 +9,7 @@ import TextButton from '@/components/ui/TextButton';
 import useScreenPadding from '@/components/ui/useScreenPadding';
 import { GUTTER } from '@/constants/layout';
 import { MOODS } from '@/data/check-in-prompts';
-import { add as addCheckin, attachEntry } from '@/data/checkin-store';
+import { add as addCheckin } from '@/data/checkin-store';
 import { bmtDay } from '@/data/dates';
 import { add as addJournalEntry, useJournal } from '@/data/journal-store';
 import {
@@ -42,16 +42,6 @@ function Heading({ children }) {
 
 function Label({ children }) {
 	return <Text className="w-full font-inter-semibold text-body text-ink">{children}</Text>;
-}
-
-/** The two-line insight panel (U2 result, U4 "third time running"). */
-function Callout({ title, body }) {
-	return (
-		<View className="w-full gap-1 overflow-hidden rounded-md bg-calm-surface px-4 py-3">
-			<Text className="w-full font-inter-semibold text-body text-calm-strong">{title}</Text>
-			{body ? <Text className="w-full font-inter text-footnote text-ink">{body}</Text> : null}
-		</View>
-	);
 }
 
 /** "U4 Reflection saved" (node 187:46). */
@@ -120,8 +110,11 @@ function Saved({ milestone, answers, run, onTimeline, onDone }) {
  * Milestone reflection — "U2 Reflect · step 1" (node 186:23), "U3 Reflect ·
  * step 2" (187:2) and "U4 Reflection saved" (187:46), opened from U1 on Home.
  *
- * Saving logs the mood as a check-in and the answers as a journal entry
- * (`kind: 'reflection'`), which Home's strip and the timeline then show.
+ * Saving keeps the answers as a journal entry (`kind: 'reflection'`), which
+ * the timeline then shows. Reflections are kept in memory only for now: the
+ * journal API has no place for their structured answers. If they haven't
+ * checked in today, the mood also becomes today's check-in (one a day), which
+ * Home's strip shows.
  */
 export default function ReflectScreen() {
 	const padding = useScreenPadding({ bottom: 20, bottomGap: 8 });
@@ -187,15 +180,16 @@ export default function ReflectScreen() {
 			{ prompt: 'What stood out?', text: stoodOut },
 		].filter((part) => part.text);
 
-		// TODO: replace the in-memory stores with the journal and check-in APIs.
-		const entry = addJournalEntry({
+		// TODO: save reflections with the API once it can hold their answers.
+		addJournalEntry({
 			kind: 'reflection',
 			milestoneId: milestone.id,
 			mood,
 			parts,
 			answers: { mood, expectation, tags, note: note.trim() },
 		});
-		if (mood) attachEntry(addCheckin(mood).id, entry.id);
+		// Returns today's check-in instead if there already is one.
+		if (mood) addCheckin(mood);
 		setConfirmingClose(false);
 		setSaved(true);
 	}
