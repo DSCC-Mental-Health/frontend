@@ -1,4 +1,6 @@
 import '@/global.css';
+// First, so errors from everything below are reported.
+import { Sentry } from '@/lib/sentry';
 
 import { ClerkProvider } from '@clerk/expo';
 import { tokenCache } from '@clerk/expo/token-cache';
@@ -16,7 +18,7 @@ import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
 
-export default function RootLayout() {
+function RootLayout() {
 	const [fontsLoaded, fontError] = useFonts({
 		Inter_400Regular,
 		Inter_500Medium,
@@ -60,3 +62,5 @@ export default function RootLayout() {
 		</ClerkProvider>
 	);
 }
+
+export default Sentry.wrap(RootLayout);

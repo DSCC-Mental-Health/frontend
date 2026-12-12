@@ -5,12 +5,14 @@ import Callout from '@/components/ui/Callout';
 import TextButton from '@/components/ui/TextButton';
 import useScreenPadding from '@/components/ui/useScreenPadding';
 import { GUTTER } from '@/constants/layout';
-import { MINDLINE, SAF_HOTLINE, SOS } from '@/data/support';
-import { call, openMindline, openWhatsApp } from '@/lib/support-links';
+import { useSupport } from '@/data/support-store';
+import { call, openInApp, openWhatsApp } from '@/lib/support-links';
 import { useState } from 'react';
 import { ScrollView, Text, View } from 'react-native';
 
-function LineCard({ name, body, phone, urgent, children }) {
+function LineCard({ resource, urgent, onWhatsApp }) {
+	const { phone, whatsapp } = resource.contact;
+
 	return (
 		<View
 			className={`w-full gap-3 overflow-hidden rounded-lg px-4 py-4 ${
@@ -19,12 +21,27 @@ function LineCard({ name, body, phone, urgent, children }) {
 		>
 			<View className="w-full gap-1">
 				<Text accessibilityRole="header" className="w-full font-inter-semibold text-body-lg text-ink">
-					{name}
+					{resource.name}
 				</Text>
-				<Text className="w-full font-inter text-subhead text-ink-muted">{body}</Text>
+				<Text className="w-full font-inter text-subhead text-ink-muted">
+					{resource.description}
+				</Text>
 			</View>
-			<Button label={`Call ${phone}`} tone={urgent ? 'danger' : 'calm'} onPress={() => call(phone)} />
-			{children}
+			{phone ? (
+				<Button
+					label={`Call ${phone}`}
+					tone={urgent ? 'danger' : 'calm'}
+					onPress={() => call(phone)}
+				/>
+			) : null}
+			{whatsapp ? (
+				<TextButton
+					label="Text on WhatsApp instead"
+					variant="linkStrong"
+					onPress={onWhatsApp}
+					className="self-center"
+				/>
+			) : null}
 		</View>
 	);
 }
@@ -39,8 +56,14 @@ function Point({ tone, children }) {
 	);
 }
 
-/** "T2 Handoff — before you leave" (node 182:2), before SOS CareText. */
-function HandoffSheet({ visible, onClose }) {
+/**
+ * "T2 Handoff — before you leave" (node 182:2), before a service's WhatsApp
+ * chat opens. `anonymous` is the option that reveals nothing (mindline.sg),
+ * offered as the way to stay unnamed.
+ */
+function HandoffSheet({ resource, anonymous, onClose }) {
+	if (!resource) return null;
+
 	function go(open) {
 		onClose();
 		// iOS won't present the in-app browser while this sheet is still sliding away.
@@ -48,13 +71,13 @@ function HandoffSheet({ visible, onClose }) {
 	}
 
 	return (
-		<Sheet visible={visible} onClose={onClose}>
+		<Sheet visible onClose={onClose}>
 			<Text accessibilityRole="header" className="w-full font-inter-bold text-title-sm text-ink">
 				This opens WhatsApp
 			</Text>
 			<View className="h-2" />
 			<Text className="w-full font-inter text-callout text-ink-muted">
-				SOS CareText is run outside Steady. Worth knowing before you tap through:
+				{resource.name} runs this chat outside Steady. Worth knowing before you tap through:
 			</Text>
 			<View className="h-4" />
 			<View className="w-full gap-3 overflow-hidden rounded-lg border border-hairline bg-white px-4 py-4">
@@ -67,15 +90,30 @@ function HandoffSheet({ visible, onClose }) {
 				</Point>
 				<Point tone="calm">Nothing is shared with your unit either way.</Point>
 			</View>
-			<View className="h-4" />
-			<Callout
-				title="Want to stay anonymous?"
-				body="mindline.sg opens inside Steady and asks for nothing."
-			/>
+			{anonymous ? (
+				<>
+					<View className="h-4" />
+					<Callout
+						title="Want to stay anonymous?"
+						body={`${anonymous.name} opens inside Steady and asks for nothing.`}
+					/>
+				</>
+			) : null}
 			<View className="h-5" />
-			<Button label="Open WhatsApp" onPress={() => go(() => openWhatsApp(SOS.whatsapp))} />
-			<View className="h-3" />
-			<Button label="Use mindline.sg instead" tone="secondary" onPress={() => go(openMindline)} />
+			<Button
+				label="Open WhatsApp"
+				onPress={() => go(() => openWhatsApp(resource.contact.whatsapp))}
+			/>
+			{anonymous ? (
+				<>
+					<View className="h-3" />
+					<Button
+						label={`Use ${anonymous.name} instead`}
+						tone="secondary"
+						onPress={() => go(() => openInApp(anonymous.contact.url))}
+					/>
+				</>
+			) : null}
 			<View className="h-3" />
 			<Button label="Go back" tone="secondary" onPress={onClose} />
 		</Sheet>
@@ -84,11 +122,17 @@ function HandoffSheet({ visible, onClose }) {
 
 /**
  * "O3 Urgent help" (node 35:2). No sign-in check: nothing here is personal,
- * and these numbers should be reachable whatever state the app is in.
+ * and these numbers should be reachable whatever state the app is in. Signed
+ * out or offline, it shows the built-in copy.
  */
 export default function UrgentHelpScreen() {
 	const padding = useScreenPadding();
-	const [handoff, setHandoff] = useState(false);
+	const { resources, urgent } = useSupport();
+	const [handoff, setHandoff] = useState(null);
+
+	// After the urgent lines, the everyday ones you can also ring (the SAF hotline).
+	const otherLines = resources.filter((r) => r.contact.phone);
+	const anonymous = resources.find((r) => r.reveals === 'nothing' && r.contact.url) ?? null;
 
 	return (
 		<View className="flex-1 bg-canvas">
@@ -110,30 +154,21 @@ export default function UrgentHelpScreen() {
 				contentContainerStyle={{ paddingHorizontal: GUTTER, paddingTop: 8, paddingBottom: 20 }}
 			>
 				<View className="w-full gap-3">
-					<LineCard
-						urgent
-						name={SOS.name}
-						phone={SOS.phone}
-						body="24 hours, every day. Free and confidential. You can call without giving your name."
-					>
-						<TextButton
-							label="Text on WhatsApp instead"
-							variant="linkStrong"
-							onPress={() => setHandoff(true)}
-							className="self-center"
+					{urgent.map((resource) => (
+						<LineCard
+							key={resource.slug}
+							urgent
+							resource={resource}
+							onWhatsApp={() => setHandoff(resource)}
 						/>
-					</LineCard>
-					<LineCard
-						urgent
-						name={MINDLINE.name}
-						phone={MINDLINE.phone}
-						body="24 hours. Trained counsellors, by phone, WhatsApp or webchat."
-					/>
-					<LineCard
-						name={SAF_HOTLINE.name}
-						phone={SAF_HOTLINE.phone}
-						body="For servicemen. Trained counsellors familiar with NS."
-					/>
+					))}
+					{otherLines.map((resource) => (
+						<LineCard
+							key={resource.slug}
+							resource={resource}
+							onWhatsApp={() => setHandoff(resource)}
+						/>
+					))}
 				</View>
 
 				<View className="h-5" />
@@ -153,7 +188,7 @@ export default function UrgentHelpScreen() {
 				</Text>
 			</ScrollView>
 
-			<HandoffSheet visible={handoff} onClose={() => setHandoff(false)} />
+			<HandoffSheet resource={handoff} anonymous={anonymous} onClose={() => setHandoff(null)} />
 		</View>
 	);
 }
