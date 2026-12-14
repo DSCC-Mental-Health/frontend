@@ -1,3 +1,4 @@
+import { withJournalSession } from '@/components/journal/withJournalSession';
 import MoodMark from '@/components/MoodMark';
 import Sheet from '@/components/Sheet';
 import Button from '@/components/ui/Button';
@@ -7,6 +8,7 @@ import useScreenPadding from '@/components/ui/useScreenPadding';
 import { INK_FAINT } from '@/constants/colors';
 import { GUTTER } from '@/constants/layout';
 import {
+	TEMPORARY_NOTICE,
 	bmtDay,
 	dayLabel,
 	kindLabel,
@@ -14,8 +16,9 @@ import {
 	timeLabel,
 	update,
 	useJournal,
+	useJournalStatus,
 } from '@/data/journal-store';
-import { useAuth } from '@clerk/expo';
+import { refreshData } from '@/data/session';
 import { Redirect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useState } from 'react';
 import {
@@ -49,24 +52,10 @@ function DeleteSheet({ visible, onConfirm, onCancel, deleting, error }) {
 
 			<View className="h-3" />
 
-			{/* The frame also said "and from the patterns Steady shows you", but
-			    Insights doesn't use entries yet. */}
 			<Text className="w-full font-inter text-callout text-ink-muted">
 				It&rsquo;ll be removed from your journal. Your mood check-in stays. This
 				can&rsquo;t be undone.
 			</Text>
-
-			<View className="h-5" />
-
-			<View className="w-full gap-1 overflow-hidden rounded-lg bg-danger-surface px-4 py-4">
-				<Text className="w-full font-inter-semibold text-footnote text-danger">
-					Already anonymous in reporting
-				</Text>
-				<Text className="w-full font-inter text-footnote text-ink">
-					This entry never appeared in any commander view, so nothing needs retracting
-					there.
-				</Text>
-			</View>
 
 			<View className="h-5" />
 
@@ -105,12 +94,12 @@ function DeleteSheet({ visible, onConfirm, onCancel, deleting, error }) {
  * question if one was asked; an unanswered follow-up can be answered here
  * with Edit.
  */
-export default function EntryScreen() {
+function EntryScreen() {
 	const padding = useScreenPadding({ bottom: 16, bottomGap: 8 });
 	const router = useRouter();
 	const { id } = useLocalSearchParams();
-	const { isLoaded, isSignedIn } = useAuth();
 	const entries = useJournal();
+	const { loaded, error: loadError } = useJournalStatus();
 
 	const [confirming, setConfirming] = useState(false);
 	const [leaving, setLeaving] = useState(false);
@@ -119,8 +108,6 @@ export default function EntryScreen() {
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState(null);
 
-	if (!isLoaded) return null;
-	if (!isSignedIn) return <Redirect href="/login" />;
 
 	const entry = entries.find((e) => e.id === id);
 
@@ -131,6 +118,17 @@ export default function EntryScreen() {
 
 	// Mid-delete the entry vanishes before navigation finishes; render nothing
 	// rather than bouncing through the not-found redirect.
+	if (!entry && !loaded && !leaving) {
+		return (
+			<View style={padding} className="flex-1 bg-canvas px-5">
+				<TextButton label="Back" onPress={back} />
+				<Text accessibilityRole="alert" className="font-inter text-body text-ink">
+					{loadError ?? 'Loading your journal…'}
+				</Text>
+				{loadError ? <TextButton label="Try again" onPress={refreshData} /> : null}
+			</View>
+		);
+	}
 	if (!entry) return leaving ? null : <Redirect href="/journal" />;
 
 	const editing = draft !== null;
@@ -227,8 +225,8 @@ export default function EntryScreen() {
 					<View className="h-2" />
 
 					<Text className="w-full font-inter text-subhead text-ink-faint">
-						{dayLabel(entry.createdAt)}, {timeLabel(entry.createdAt)} · Day{' '}
-						{bmtDay(entry.createdAt)} of BMT
+						{dayLabel(entry.createdAt)}, {timeLabel(entry.createdAt)}
+						{bmtDay(entry.createdAt) ? ' · Day ' + bmtDay(entry.createdAt) + ' of BMT' : ''}
 					</Text>
 
 					<View className="h-6" />
@@ -246,6 +244,8 @@ export default function EntryScreen() {
 									<View className="w-full overflow-hidden rounded-lg border-2 border-accent bg-white px-4 py-4">
 										<TextInput
 											value={draft[i]}
+											editable={!busy}
+											maxLength={part.followUp ? 2000 : 10000}
 											onChangeText={(value) =>
 												setDraft((prev) => prev.map((t, j) => (j === i ? value : t)))
 											}
@@ -284,10 +284,10 @@ export default function EntryScreen() {
 
 					<View className="w-full gap-1 overflow-hidden rounded-lg bg-calm-surface px-4 py-4">
 						<Text className="w-full font-inter-semibold text-footnote text-calm-strong">
-							Private to you
+							{entry.local ? 'Temporary entry' : 'Private journal'}
 						</Text>
 						<Text className="w-full font-inter text-footnote text-ink-muted">
-							Not visible to commanders or your section.
+							{entry.local ? TEMPORARY_NOTICE : 'Your commanders and section mates cannot see this entry.'}
 						</Text>
 					</View>
 
@@ -318,3 +318,5 @@ export default function EntryScreen() {
 		</KeyboardAvoidingView>
 	);
 }
+
+export default withJournalSession(EntryScreen);

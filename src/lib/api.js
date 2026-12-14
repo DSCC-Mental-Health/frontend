@@ -20,7 +20,7 @@ const OFFLINE = "Couldn't reach Steady. Check your connection and try again.";
 
 /**
  * `code` is the backend's (UNAUTHENTICATED, NOT_ENROLLED, DATABASE_ERROR…)
- * or one of ours: SIGNED_OUT, NETWORK, TIMEOUT, BAD_RESPONSE, NOT_CONFIGURED.
+ * or one of ours: SIGNED_OUT, ABORTED, NETWORK, TIMEOUT, BAD_RESPONSE, NOT_CONFIGURED.
  * `status` is the HTTP status, or 0 when no response arrived.
  */
 export class ApiError extends Error {
@@ -32,28 +32,39 @@ export class ApiError extends Error {
 	}
 }
 
-/** The current Clerk session token, or null when nobody is signed in. */
-async function clerkToken({ fresh = false } = {}) {
-	let clerk;
+// A new identity invalidates even a request waiting for Clerk or parsing JSON.
+// A session reference is intentionally never a credential.
+let activeSession = null;
+
+export function setApiSession(id) {
+	activeSession?.controller.abort();
+	activeSession = id ? { id, controller: new AbortController() } : null;
+}
+
+function clerkSession() {
 	try {
-		clerk = getClerkInstance();
+		return getClerkInstance()?.session;
 	} catch {
-		// Called before ClerkProvider has set Clerk up.
 		return null;
 	}
-	const session = clerk?.session;
-	if (!session) return null;
-	// Clerk caches the token and renews it before it expires; `skipCache`
-	// forces a new one after the backend has refused the cached one.
-	return session.getToken(fresh ? { skipCache: true } : undefined);
+}
+
+function currentSession() {
+	return activeSession && clerkSession()?.id === activeSession.id ? activeSession : null;
+}
+
+export function assertActive(signal) {
+	if (signal?.aborted) throw new ApiError('ABORTED', 'Cancelled.');
 }
 
 /**
  * Builds the `api` function. Exported so the pieces can be swapped in
  * tests; the app uses the ready-made `api` below.
  */
-export function createApi({ baseUrl, getToken, fetchImpl = fetch, timeoutMs = TIMEOUT_MS }) {
-	async function send(path, { method, body, token, signal }) {
+export function createApi({
+	baseUrl, getToken, getSession = () => true, fetchImpl = fetch, timeoutMs = TIMEOUT_MS,
+}) {
+	async function send(path, { method, body, token, signal, sessionSignal }) {
 		const controller = new AbortController();
 		let timedOut = false;
 		const timer = setTimeout(() => {
@@ -62,6 +73,7 @@ export function createApi({ baseUrl, getToken, fetchImpl = fetch, timeoutMs = TI
 		}, timeoutMs);
 		const cancel = () => controller.abort();
 		signal?.addEventListener('abort', cancel);
+		sessionSignal?.addEventListener('abort', cancel);
 
 		try {
 			return await fetchImpl(`${baseUrl}${path}`, {
@@ -75,37 +87,66 @@ export function createApi({ baseUrl, getToken, fetchImpl = fetch, timeoutMs = TI
 				signal: controller.signal,
 			});
 		} catch {
-			if (signal?.aborted) throw new ApiError('ABORTED', 'Cancelled.');
+			assertActive(signal);
+			assertActive(sessionSignal);
 			throw timedOut ? new ApiError('TIMEOUT', OFFLINE) : new ApiError('NETWORK', OFFLINE);
 		} finally {
 			clearTimeout(timer);
 			signal?.removeEventListener('abort', cancel);
+			sessionSignal?.removeEventListener('abort', cancel);
 		}
 	}
 
 	return async function api(path, { method = 'GET', body, signal } = {}) {
+		const session = getSession();
+		const sessionSignal = session?.controller?.signal;
+		function checkSession() {
+			assertActive(signal);
+			assertActive(sessionSignal);
+			if (!session || getSession() !== session) {
+				throw new ApiError('SIGNED_OUT', 'Log in to continue.', 401);
+			}
+		}
+		checkSession();
 		if (!baseUrl) {
 			throw new ApiError('NOT_CONFIGURED', "This build doesn't know where the Steady server is.");
 		}
 
-		let token = await getToken();
-		if (!token) throw new ApiError('SIGNED_OUT', 'Log in to continue.', 401);
+		async function readToken(fresh) {
+			checkSession();
+			let token;
+			try {
+				token = await getToken({ fresh });
+			} catch {
+				checkSession();
+				throw new ApiError('NETWORK', OFFLINE);
+			}
+			checkSession();
+			if (!token) throw new ApiError('SIGNED_OUT', 'Log in to continue.', 401);
+			return token;
+		}
 
+		async function attempt(token) {
+			checkSession();
+			const response = await send(path, { method, body, token, signal, sessionSignal });
+			checkSession();
+			return response;
+		}
+
+		const token = await readToken(false);
 		let response;
 		try {
-			response = await send(path, { method, body, token, signal });
+			response = await attempt(token);
 		} catch (error) {
 			// One more try for reads only: repeating a write could save it twice.
-			if (method !== 'GET' || error.code === 'ABORTED') throw error;
-			response = await send(path, { method, body, token, signal });
+			if (method !== 'GET' || !['NETWORK', 'TIMEOUT'].includes(error.code)) throw error;
+			response = await attempt(token);
 		}
 
 		// The backend refused the token (expired between fetch and arrival, or
 		// the session was renewed): try once with a new one.
 		if (response.status === 401) {
-			token = await getToken({ fresh: true });
-			if (!token) throw new ApiError('SIGNED_OUT', 'Log in to continue.', 401);
-			response = await send(path, { method, body, token, signal });
+			response = await attempt(await readToken(true));
 		}
 
 		if (response.status === 204) return null;
@@ -116,7 +157,7 @@ export function createApi({ baseUrl, getToken, fetchImpl = fetch, timeoutMs = TI
 		} catch {
 			// Not JSON: a proxy's error page, or the server's last-resort handler.
 		}
-
+		checkSession();
 		if (!response.ok) {
 			throw new ApiError(
 				data?.error?.code ?? 'SERVER_ERROR',
@@ -132,4 +173,8 @@ export function createApi({ baseUrl, getToken, fetchImpl = fetch, timeoutMs = TI
 }
 
 /** `await api('/api/tools')`, `await api('/api/checkins', { method: 'POST', body })`. */
-export const api = createApi({ baseUrl: BASE_URL, getToken: clerkToken });
+export const api = createApi({
+	baseUrl: BASE_URL,
+	getSession: currentSession,
+	getToken: ({ fresh }) => clerkSession()?.getToken(fresh ? { skipCache: true } : undefined),
+});

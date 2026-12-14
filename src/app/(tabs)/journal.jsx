@@ -1,3 +1,4 @@
+import { withJournalSession } from '@/components/journal/withJournalSession';
 import MoodMark from '@/components/MoodMark';
 import Button from '@/components/ui/Button';
 import TextButton from '@/components/ui/TextButton';
@@ -6,8 +7,9 @@ import { INK_FAINT } from '@/constants/colors';
 import { GUTTER } from '@/constants/layout';
 import { MOODS } from '@/data/check-in-prompts';
 import { describe, onDay, useCheckins } from '@/data/checkin-store';
-import { dayKey } from '@/data/dates';
+import { dayKey, parseDay } from '@/data/dates';
 import {
+	TEMPORARY_NOTICE,
 	bmtDay,
 	dayLabel,
 	groupByDay,
@@ -16,6 +18,7 @@ import {
 	useJournal,
 	useJournalStatus,
 } from '@/data/journal-store';
+import { refreshData } from '@/data/session';
 import { Image } from 'expo-image';
 import { useLocalSearchParams, useRouter } from 'expo-router';
 import { useState } from 'react';
@@ -46,7 +49,7 @@ function matches(entry, query) {
 /** One entry card (node 28:23): first prompt and the start of its answer. */
 function EntryCard({ entry, onPress }) {
 	const first = entry.parts[0] ?? { text: '' };
-	const kind = kindLabel(entry.kind);
+	const kind = kindLabel(entry.kind) + (entry.local ? ' · Temporary' : '');
 
 	return (
 		<Pressable
@@ -96,15 +99,9 @@ function EntryCard({ entry, onPress }) {
 	);
 }
 
-/**
- * One line on where entries are kept, when that isn't simply "saved": still
- * loading, a load that failed, or an account the backend doesn't keep entries
- * for yet (not in a company). Null otherwise, including the demo account.
- */
 function storageNotice({ mode, loaded, error }) {
-	if (mode === 'local') {
-		return 'Entries stay on this phone until the app closes. Join your platoon in Settings to keep them.';
-	}
+	if (mode === 'demo') return 'Shared demo with sample entries. ' + TEMPORARY_NOTICE;
+	if (mode === 'local') return TEMPORARY_NOTICE;
 	if (mode !== 'remote') return null;
 	if (error) return error;
 	if (!loaded) return 'Loading your journal…';
@@ -112,12 +109,14 @@ function storageNotice({ mode, loaded, error }) {
 }
 
 function Notice({ text }) {
+	const { error } = useJournalStatus();
 	if (!text) return null;
 	return (
 		<View className="w-full overflow-hidden rounded-md bg-surface-muted px-4 py-3">
 			<Text accessibilityRole="alert" className="w-full font-inter text-footnote text-ink">
 				{text}
 			</Text>
+			{error ? <TextButton label="Try again" onPress={refreshData} /> : null}
 		</View>
 	);
 }
@@ -178,14 +177,6 @@ function Empty({ onWrite, notice }) {
 	);
 }
 
-/** "2026-09-19" back to a local date; null if it isn't one. */
-function parseDay(key) {
-	const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(key);
-	return match
-		? new Date(Number(match[1]), Number(match[2]) - 1, Number(match[3]))
-		: null;
-}
-
 /** Why the list is empty — for a day, mention any mood-only check-ins. */
 function emptyMessage(filter, dayDate, dayCheckins, query) {
 	if (query.trim()) return `No entries match "${query.trim()}".`;
@@ -197,12 +188,13 @@ function emptyMessage(filter, dayDate, dayCheckins, query) {
 }
 
 /** Journal — "M1 Journal list" (node 28:2), or M2 when there are no entries. */
-export default function JournalScreen() {
+function JournalScreen() {
 	const padding = useScreenPadding();
 	const router = useRouter();
 	const entries = useJournal();
 	const checkins = useCheckins();
-	const notice = storageNotice(useJournalStatus());
+	const status = useJournalStatus();
+	const notice = storageNotice(status);
 	const [filter, setFilter] = useState('All');
 	// null when the search field is closed.
 	const [query, setQuery] = useState(null);
@@ -212,7 +204,10 @@ export default function JournalScreen() {
 
 	const write = () => router.push('/write');
 
-	if (entries.length === 0) return <Empty onWrite={write} notice={notice} />;
+	if (!entries.length && !status.loaded) {
+		return <View style={padding} className="flex-1 bg-canvas px-5"><Notice text={notice} /></View>;
+	}
+	if (!dayDate && entries.length === 0) return <Empty onWrite={write} notice={notice} />;
 
 	const inDay = dayDate
 		? entries.filter((e) => dayKey(e.createdAt) === day)
@@ -264,8 +259,8 @@ export default function JournalScreen() {
 				)}
 
 				<Text className="font-inter text-subhead text-ink-muted">
-					{entries.length} {entries.length === 1 ? 'entry' : 'entries'} · Only
-					you can read these
+					{entries.length} {entries.length === 1 ? 'entry' : 'entries'}
+					{status.mode === 'remote' ? ' · Private journal' : ' · This session only'}
 				</Text>
 
 				{notice ? (
@@ -350,9 +345,11 @@ export default function JournalScreen() {
 							>
 								{dayLabel(group.date)}
 							</Text>
-							<Text className="font-inter text-footnote text-ink-faint">
-								Day {bmtDay(group.date)}
-							</Text>
+							{bmtDay(group.date) ? (
+								<Text className="font-inter text-footnote text-ink-faint">
+									Day {bmtDay(group.date)}
+								</Text>
+							) : null}
 						</View>
 
 						<View className="h-3" />
@@ -379,3 +376,5 @@ export default function JournalScreen() {
 		</View>
 	);
 }
+
+export default withJournalSession(JournalScreen);

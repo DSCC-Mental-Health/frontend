@@ -2,8 +2,9 @@ import '@/global.css';
 // First, so errors from everything below are reported.
 import { Sentry } from '@/lib/sentry';
 
+import UrgentHelpScreen from './urgent-help';
 import DataSync from '@/components/DataSync';
-import { ClerkProvider } from '@clerk/expo';
+import { ClerkProvider, useAuth } from '@clerk/expo';
 import { tokenCache } from '@clerk/expo/token-cache';
 
 // Imported per weight, not from the package barrel: the barrel `require`s all 18
@@ -18,6 +19,27 @@ import * as SplashScreen from 'expo-splash-screen';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect } from 'react';
 import { SafeAreaProvider } from 'react-native-safe-area-context';
+
+// Discard mounted drafts and navigation state when the signed-in session changes.
+function SessionStack() {
+	const { sessionId } = useAuth();
+	return (
+		<Stack key={sessionId ?? 'signed-out'} screenOptions={{ headerShown: false }}>
+			<Stack.Screen name="check-in" options={{ presentation: 'modal' }} />
+			<Stack.Screen name="write" options={{ presentation: 'modal' }} />
+			<Stack.Screen name="reflect/[id]" options={{ presentation: 'modal' }} />
+			<Stack.Screen name="expect/[id]" options={{ presentation: 'modal' }} />
+			<Stack.Screen
+				name="breathe"
+				options={{ presentation: 'fullScreenModal' }}
+			/>
+			<Stack.Screen
+				name="grounding"
+				options={{ presentation: 'fullScreenModal' }}
+			/>
+		</Stack>
+	);
+}
 
 function RootLayout() {
 	const [fontsLoaded, fontError] = useFonts({
@@ -37,6 +59,15 @@ function RootLayout() {
 		return null;
 	}
 
+	// Keep the bundled urgent contacts available even if a build lacks Clerk.
+	if (!process.env.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY) {
+		return (
+			<SafeAreaProvider>
+				<UrgentHelpScreen standalone />
+			</SafeAreaProvider>
+		);
+	}
+
 	return (
 		<ClerkProvider
 			publishableKey={process.env.EXPO_PUBLIC_CLERK_PUBLISHABLE_KEY}
@@ -44,20 +75,7 @@ function RootLayout() {
 		>
 			<DataSync />
 			<SafeAreaProvider>
-				<Stack screenOptions={{ headerShown: false }}>
-					<Stack.Screen name="check-in" options={{ presentation: 'modal' }} />
-					<Stack.Screen name="write" options={{ presentation: 'modal' }} />
-					<Stack.Screen name="reflect/[id]" options={{ presentation: 'modal' }} />
-					<Stack.Screen name="expect/[id]" options={{ presentation: 'modal' }} />
-					<Stack.Screen
-						name="breathe"
-						options={{ presentation: 'fullScreenModal' }}
-					/>
-					<Stack.Screen
-						name="grounding"
-						options={{ presentation: 'fullScreenModal' }}
-					/>
-				</Stack>
+				<SessionStack />
 				{/* Onboarding sits on a light warm background in both system themes. */}
 				<StatusBar style="dark" />
 			</SafeAreaProvider>

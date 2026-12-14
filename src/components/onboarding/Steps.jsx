@@ -19,7 +19,7 @@ export function Welcome({ step, onNext }) {
 			size="large"
 			rings={112}
 			onNext={onNext}
-			ctaFootnote="About a minute. Nothing goes to your unit."
+			ctaFootnote="About a minute. You can change your preferences later."
 		>
 			<View className="gap-6">
 				{step.paragraphs.map((paragraph) => (
@@ -106,11 +106,12 @@ export function ReachOut({ step, answers, setAnswer, onNext, onBack }) {
 	);
 }
 
-/**
- * I7 Reminder (17:48) — single-select time. Continue asks for notification
- * permission and schedules it (see onboarding.jsx), so `busy` covers that wait.
- */
+/** Permission is requested after the final save. */
 export function Reminder({ step, answers, setAnswer, onNext, onBack, busy }) {
+	const time = answers.reminder;
+	const options = time && !REMINDERS.some((item) => item.id === time)
+		? [...REMINDERS, { id: time, label: `Saved time · ${time}` }]
+		: REMINDERS;
 	return (
 		<Chrome
 			step={step}
@@ -120,7 +121,7 @@ export function Reminder({ step, answers, setAnswer, onNext, onBack, busy }) {
 			busyLabel="Setting reminder…"
 		>
 			<OptionGroup>
-				{REMINDERS.map((option) => (
+				{options.map((option) => (
 					<OptionRow
 						key={option.id}
 						label={option.label}
@@ -141,17 +142,11 @@ export function Reminder({ step, answers, setAnswer, onNext, onBack, busy }) {
 /** I8 Ready (17:68) — summarises the picks; amber CTA into the dashboard. */
 export function Ready({ step, answers, onNext, onBack, busy, error }) {
 	const picked = COPING.filter((c) => answers.coping.includes(c.id));
-	const reminder = REMINDERS.find((r) => r.id === answers.reminder);
+	const reminder = answers.reminder;
 
-	// Only claim the reminder is set if it actually was.
-	let reminderLine = null;
-	if (reminder) {
-		reminderLine =
-			answers.reminderStatus === 'scheduled'
-				? reminder.summary
-				: (REMINDER_PROBLEMS[answers.reminderStatus] ??
-					REMINDER_PROBLEMS.unavailable);
-	}
+	const reminderLine = REMINDER_PROBLEMS[answers.reminderStatus] ?? (
+		reminder ? `Reminder preference · ${reminder}` : 'No daily reminder'
+	);
 
 	return (
 		<Chrome

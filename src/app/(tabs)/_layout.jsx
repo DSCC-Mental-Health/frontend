@@ -1,8 +1,11 @@
+import Button from '@/components/ui/Button';
+import useScreenPadding from '@/components/ui/useScreenPadding';
 import { ACCENT, INK_FAINT } from '@/constants/colors';
-import { useAuth, useUser } from '@clerk/expo';
+import { refreshProfile, useProfile } from '@/data/profile-store';
+import { useAuth } from '@clerk/expo';
 import { Image } from 'expo-image';
-import { Redirect, Tabs } from 'expo-router';
-import { Pressable, Text, View } from 'react-native';
+import { Redirect, Tabs, usePathname, useRouter } from 'expo-router';
+import { Pressable, ScrollView, Text, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 // Each icon exports as a single-stroke SVG, so one asset per tab is enough —
@@ -82,18 +85,39 @@ function TabBar({ state, navigation }) {
 
 export default function TabsLayout() {
 	const { isLoaded, isSignedIn } = useAuth();
-	const { isLoaded: userLoaded, user } = useUser();
+	const { profile, error } = useProfile();
+	const path = usePathname();
+	const router = useRouter();
+	const padding = useScreenPadding({ bottom: 24, bottomGap: 8 });
 
 	// Wait for Clerk to restore the cached session — redirecting before it loads
 	// would bounce signed-in users to login on every cold start.
-	if (!isLoaded || !userLoaded) return null;
+	if (!isLoaded) return null;
 	if (!isSignedIn) return <Redirect href="/login" />;
 
 	// Single source of truth for the first-run flow: login and the welcome screen
 	// both send people to /home, and this sends them on to onboarding if they
 	// have not finished it.
-	if (!user?.unsafeMetadata?.onboardingComplete) {
-		return <Redirect href="/onboarding" />;
+	if (path !== '/support') {
+		if (!profile || error) {
+			return (
+				<ScrollView
+					className="flex-1 bg-canvas"
+					contentContainerStyle={{ flexGrow: 1, justifyContent: 'center', ...padding }}
+				>
+					<View className="gap-4 px-5">
+						<Text accessibilityRole={error ? 'alert' : undefined} className="font-inter text-body text-ink">
+							{error || 'Loading your profile…'}
+						</Text>
+						{error ? <Button label="Try again" onPress={refreshProfile} /> : null}
+						<Button tone="secondary" role="link" label="Urgent help" onPress={() => router.push('/urgent-help')} />
+					</View>
+				</ScrollView>
+			);
+		}
+		if (profile.role !== 'commander' && !profile.onboardingCompleted) {
+			return <Redirect href="/onboarding" />;
+		}
 	}
 
 	return (

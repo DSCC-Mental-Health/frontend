@@ -1,3 +1,4 @@
+import { withJournalSession } from '@/components/journal/withJournalSession';
 import DiscardSheet from '@/components/DiscardSheet';
 import FollowUpConsent from '@/components/journal/FollowUpConsent';
 import FollowUpStep from '@/components/journal/FollowUpStep';
@@ -7,11 +8,10 @@ import useScreenPadding from '@/components/ui/useScreenPadding';
 import { INK_FAINT } from '@/constants/colors';
 import { GUTTER } from '@/constants/layout';
 import { PROMPTS } from '@/data/check-in-prompts';
-import { add, fetchPrompt, useJournalStatus } from '@/data/journal-store';
+import { TEMPORARY_NOTICE, add, fetchPrompt, useJournalStatus } from '@/data/journal-store';
 import { HOME_PROMPT } from '@/data/tools';
 import { useFollowUpChoice } from '@/lib/ai-follow-ups';
-import { useAuth } from '@clerk/expo';
-import { Redirect, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
+import { useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
 import {
 	BackHandler,
@@ -55,11 +55,10 @@ function SuggestionRow({ label, onPress, disabled = false }) {
  * With "Ask me a follow-up question" on, saving shows the AI follow-up
  * (components/journal/FollowUpStep) before closing.
  */
-export default function WriteScreen() {
+function WriteScreen() {
 	const padding = useScreenPadding({ bottom: 16, bottomGap: 8 });
 	const router = useRouter();
 	const navigation = useNavigation();
-	const { isLoaded, isSignedIn } = useAuth();
 	const { prompt: promptParam } = useLocalSearchParams();
 
 	const [text, setText] = useState('');
@@ -73,8 +72,11 @@ export default function WriteScreen() {
 	// Set once saved with the follow-up on: shows the follow-up question.
 	const [savedEntry, setSavedEntry] = useState(null);
 	const [followUp, setFollowUp] = useFollowUpChoice();
-	const { mode } = useJournalStatus();
-	const canFollowUp = mode === 'remote';
+	const { mode, signal } = useJournalStatus();
+	// If membership changes during a draft, keep the promise made when typing began.
+	const [startedLocal, setStartedLocal] = useState(false);
+	const temporary = startedLocal || mode !== 'remote';
+	const canFollowUp = !temporary;
 
 	const canSave = text.trim().length > 0 && !savedEntry;
 
@@ -93,8 +95,7 @@ export default function WriteScreen() {
 		return () => sub.remove();
 	}, [canSave]);
 
-	if (!isLoaded) return null;
-	if (!isSignedIn) return <Redirect href="/login" />;
+	if (mode === 'idle') return null;
 
 	function dismiss() {
 		setConfirmingClose(false);
@@ -103,6 +104,7 @@ export default function WriteScreen() {
 	}
 
 	function cancel() {
+		if (saving) return;
 		if (canSave) setConfirmingClose(true);
 		else dismiss();
 	}
@@ -118,9 +120,10 @@ export default function WriteScreen() {
 				kind: prompt ? 'prompted' : 'free',
 				mood: null,
 				parts: [prompt ? { prompt, text: text.trim() } : { text: text.trim() }],
+				local: temporary,
 				aiFollowUpConsent: asksFollowUp,
-			});
-			if (asksFollowUp) setSavedEntry(entry);
+			}, signal);
+			if (asksFollowUp && !entry.local) setSavedEntry(entry);
 			else dismiss();
 		} catch (error) {
 			// Keep the writing on screen so nothing is lost.
@@ -171,7 +174,7 @@ export default function WriteScreen() {
 				>
 					<TextButton label="Cancel" onPress={cancel} />
 					<TextButton
-						label={saving ? 'Saving…' : 'Save'}
+						label={saving ? 'Saving…' : temporary ? 'Keep for now' : 'Save'}
 						variant="navStrong"
 						disabled={!canSave || saving}
 						onPress={save}
@@ -229,7 +232,12 @@ export default function WriteScreen() {
 					>
 						<TextInput
 							value={text}
-							onChangeText={setText}
+							onChangeText={(value) => {
+								if (mode !== 'remote') setStartedLocal(true);
+								setText(value);
+							}}
+							maxLength={10000}
+							editable={!saving}
 							accessibilityLabel={prompt ?? 'Your entry'}
 							placeholder="Start typing…"
 							placeholderTextColor={INK_FAINT}
@@ -280,9 +288,8 @@ export default function WriteScreen() {
 
 					<View className="min-h-6 flex-1" />
 
-					{/* The frame said "Saved only to your device account" — not true yet. */}
 					<Text className="w-full text-center font-inter text-footnote text-ink-muted">
-						Only you can read this. You can delete it anytime.
+						{temporary ? TEMPORARY_NOTICE : 'Save to your private journal. You can delete the entry any time.'}
 					</Text>
 				</ScrollView>
 			</View>
@@ -296,3 +303,5 @@ export default function WriteScreen() {
 		</KeyboardAvoidingView>
 	);
 }
+
+export default withJournalSession(WriteScreen);

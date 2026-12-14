@@ -125,7 +125,7 @@ function HandoffSheet({ resource, anonymous, onClose }) {
  * and these numbers should be reachable whatever state the app is in. Signed
  * out or offline, it shows the built-in copy.
  */
-export default function UrgentHelpScreen() {
+export default function UrgentHelpScreen({ standalone = false }) {
 	const padding = useScreenPadding();
 	const { resources, urgent } = useSupport();
 	const [handoff, setHandoff] = useState(null);
@@ -137,7 +137,13 @@ export default function UrgentHelpScreen() {
 	return (
 		<View className="flex-1 bg-canvas">
 			<View className="w-full" style={{ ...padding, paddingHorizontal: GUTTER, paddingBottom: 12 }}>
-				<BackButton fallback="/support" />
+				{standalone ? (
+					<Text accessibilityRole="alert" className="font-inter text-subhead text-ink-muted">
+						Sign-in is unavailable in this build. You can still reach support below.
+					</Text>
+				) : (
+					<BackButton fallback="/support" />
+				)}
 				<View className="h-4" />
 				<Text accessibilityRole="header" className="w-full font-inter-bold text-large-title text-ink">
 					Help right now

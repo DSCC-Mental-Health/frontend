@@ -1,3 +1,4 @@
+import { withJournalSession } from '@/components/journal/withJournalSession';
 import DiscardSheet from '@/components/DiscardSheet';
 import FollowUpConsent from '@/components/journal/FollowUpConsent';
 import FollowUpStep from '@/components/journal/FollowUpStep';
@@ -18,15 +19,15 @@ import {
 import {
 	add as addCheckin,
 	useCheckinStatus,
-	useCheckins,
+	get as getCheckin,
 	whenSaved,
 } from '@/data/checkin-store';
-import { bmtDay, partOfDay } from '@/data/dates';
-import { add as addJournalEntry } from '@/data/journal-store';
+import { partOfDay } from '@/data/dates';
+import { TEMPORARY_NOTICE, add as addJournalEntry, useJournalStatus } from '@/data/journal-store';
 import { findTool } from '@/data/tools';
 import { useFollowUpChoice } from '@/lib/ai-follow-ups';
 import { Image } from 'expo-image';
-import { useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
+import { Redirect, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
 import {
 	BackHandler,
@@ -53,7 +54,7 @@ function QuestionCard({ question }) {
 }
 
 /** L4 Saved (node 23:2). Scrolls so the tools and button survive large text. */
-function Saved({ onDone, onOpenTool }) {
+function Saved({ temporary, onDone, onOpenTool }) {
 	const padding = useScreenPadding({ top: 80, topGap: 36, bottom: 20, bottomGap: 8 });
 
 	return (
@@ -76,24 +77,23 @@ function Saved({ onDone, onOpenTool }) {
 				accessibilityRole="header"
 				className="w-full font-inter-bold text-large-title text-ink"
 			>
-				Saved.
+				{temporary ? 'Kept for this session.' : 'Saved.'}
 			</Text>
 
 			<View className="h-3" />
 
 			<Text className="w-full font-inter text-body text-ink-muted">
-				That&rsquo;s day {bmtDay(new Date())} logged. Writing it down is often the part
-				that helps most.
+				You can find this entry in your journal.
 			</Text>
 
 			<View className="h-7" />
 
 			<View className="w-full gap-2 overflow-hidden rounded-lg bg-calm-surface px-5 py-4">
 				<Text className="w-full font-inter-semibold text-subhead text-calm-strong">
-					Not going anywhere
+					{temporary ? 'Temporary entry' : 'Private journal'}
 				</Text>
 				<Text className="w-full font-inter text-callout text-ink">
-					This entry is stored privately. Your commanders and section mates cannot see it.
+					{temporary ? TEMPORARY_NOTICE : 'Your commanders and section mates cannot see this entry.'}
 				</Text>
 			</View>
 
@@ -132,29 +132,19 @@ function Saved({ onDone, onOpenTool }) {
  * "Ask me a follow-up question" on, saving asks the backend for one question
  * about what was written, which they can answer or skip.
  */
-export default function CheckInScreen() {
+function CheckInScreen() {
 	const padding = useScreenPadding({ bottom: 20, bottomGap: 8 });
 	const router = useRouter();
 	const navigation = useNavigation();
-	const { mood: moodParam, checkin: checkinParam } = useLocalSearchParams();
-	const checkins = useCheckins();
-	const { mode, error: checkinError } = useCheckinStatus();
-
-	// Opened some other way than Home's chips: record the mood here, once.
-	// One check-in a day, so this is today's if there already is one.
-	const [checkinId, setCheckinId] = useState(
-		typeof checkinParam === 'string' ? checkinParam : null,
-	);
-	const asked = PROMPTS[moodParam] ? moodParam : 'Mixed';
-	useEffect(() => {
-		if (!checkinId) setCheckinId(addCheckin(asked).id);
-	}, [checkinId, asked]);
-
-	// Today's mood is the check-in's, which can differ from the chip if they'd
-	// already checked in (on another phone, say).
-	const checkin = checkins.find((c) => c.id === checkinId);
-	const mood = checkin?.mood && PROMPTS[checkin.mood] ? checkin.mood : asked;
-	const bank = PROMPTS[mood];
+	const { checkin: checkinParam } = useLocalSearchParams();
+	const { mode, loaded, error: checkinError } = useCheckinStatus();
+	const { signal } = useJournalStatus();
+	// Visiting a URL must not create a mood. Home records a deliberate tap.
+	const [checkinId, setCheckinId] = useState(checkinParam);
+	const checkin = getCheckin(checkinId);
+	const [original] = useState(checkin);
+	const mood = checkin?.mood ?? original?.mood;
+	const bank = PROMPTS[mood] ?? [];
 
 	const [step, setStep] = useState('write'); // write | followUp | saved
 	const [confirmingClose, setConfirmingClose] = useState(false);
@@ -167,7 +157,8 @@ export default function CheckInScreen() {
 
 	// Follow-ups need the backend; the demo account and accounts not in a
 	// company keep entries on the phone only.
-	const canFollowUp = mode === 'remote';
+	const temporary = mode !== 'remote' || Boolean(checkin?.local || original?.local);
+	const canFollowUp = !temporary;
 	const asksFollowUp = canFollowUp && followUp;
 
 	const dirty = step === 'write' && answer.trim().length > 0;
@@ -187,6 +178,9 @@ export default function CheckInScreen() {
 		});
 		return () => sub.remove();
 	}, [dirty]);
+
+	if (mode === 'idle') return null;
+	if (!checkin && !original) return loaded || checkinError ? <Redirect href="/home" /> : null;
 
 	function dismiss() {
 		setConfirmingClose(false);
@@ -211,16 +205,24 @@ export default function CheckInScreen() {
 		setSaveError(null);
 		try {
 			// The check-in may still be on its way to the server.
-			const saved = checkinId ? await whenSaved(checkinId) : null;
+			// If the mood save failed, a deliberate retry should keep the draft.
+			const current = checkin ?? (temporary ? null : addCheckin(mood));
+			if (current && current.id !== checkinId) setCheckinId(current.id);
+			const saved = temporary ? null : await whenSaved(current?.id);
+			if (!temporary && !saved) {
+				setSaveError("Your check-in couldn't be saved. Your writing is still here. Try again.");
+				return;
+			}
 			const created = await addJournalEntry({
 				kind: 'prompted',
-				mood,
+				mood: saved?.mood ?? mood,
+				local: temporary,
 				parts: [{ prompt: question, text }],
 				checkinId: saved?.id ?? null,
 				aiFollowUpConsent: asksFollowUp,
-			});
+			}, signal);
 			setEntry(created);
-			setStep(asksFollowUp ? 'followUp' : 'saved');
+			setStep(asksFollowUp && !created.local ? 'followUp' : 'saved');
 		} catch (error) {
 			setSaveError(error?.message ?? "Couldn't save your entry. Try again.");
 		} finally {
@@ -231,6 +233,7 @@ export default function CheckInScreen() {
 	if (step === 'saved') {
 		return (
 			<Saved
+				temporary={Boolean(entry?.local)}
 				onDone={dismiss}
 				// Replace rather than push, so closing the tool lands on home instead
 				// of back on this saved screen.
@@ -303,14 +306,14 @@ export default function CheckInScreen() {
 					{header}
 
 					<Text className="w-full font-inter text-body text-ink-muted">
-						Thanks for logging that. Want to say a bit more?
+						{temporary ? TEMPORARY_NOTICE : 'Want to say a bit more?'}
 					</Text>
 
 					{checkinError ? (
 						<>
 							<View className="h-3" />
 							<Text accessibilityRole="alert" className="w-full font-inter-semibold text-footnote text-danger">
-								{checkinError} Anything you write here is still saved.
+								{checkinError}
 							</Text>
 						</>
 					) : null}
@@ -364,13 +367,13 @@ export default function CheckInScreen() {
 				</ScrollView>
 
 				<Text className="w-full text-center font-inter text-footnote text-ink-muted">
-					Only you can read this. You can delete it anytime.
+					{temporary ? 'This writing is temporary.' : 'You can delete this entry any time.'}
 				</Text>
 
 				<View className="h-3" />
 
 				<Button
-					label="Save entry"
+					label={temporary ? 'Keep for now' : 'Save entry'}
 					disabled={!dirty}
 					busy={saving}
 					busyLabel="Saving…"
@@ -380,7 +383,7 @@ export default function CheckInScreen() {
 
 			<DiscardSheet
 				visible={confirmingClose}
-				body="Your mood is already logged. This is only about the words."
+				body="Your writing hasn’t been saved yet."
 				onSave={finish}
 				onDiscard={dismiss}
 				onKeep={() => setConfirmingClose(false)}
@@ -388,3 +391,5 @@ export default function CheckInScreen() {
 		</KeyboardAvoidingView>
 	);
 }
+
+export default withJournalSession(CheckInScreen);

@@ -1,7 +1,11 @@
 import { isDemoUser } from '@/constants/demo';
+import { resetDismissals } from '@/data/milestones';
+import { refreshProfile, startProfile } from '@/data/profile-store';
+import { resetPlatoon } from '@/data/platoon-store';
 import { refreshData, startSession } from '@/data/session';
-import { useUser } from '@clerk/expo';
-import { useEffect } from 'react';
+import { resetSupport } from '@/data/support-store';
+import { useAuth, useUser } from '@clerk/expo';
+import { useEffect, useLayoutEffect } from 'react';
 import { AppState } from 'react-native';
 
 /**
@@ -12,17 +16,27 @@ import { AppState } from 'react-native';
  */
 export default function DataSync() {
 	const { isLoaded, user } = useUser();
-	const userId = user?.id ?? null;
+	const { isLoaded: authLoaded, userId, sessionId } = useAuth();
+	const ready = authLoaded && isLoaded && (user?.id ?? null) === (userId ?? null);
 	const demo = isDemoUser(user);
 
-	useEffect(() => {
-		if (!isLoaded) return;
-		startSession({ userId, demo });
-	}, [isLoaded, userId, demo]);
+	// Clear personalized rows before painting another account on this device.
+	useLayoutEffect(() => {
+		if (!ready) return;
+		if (startSession({ userId, sessionId, demo })) {
+			resetPlatoon();
+			resetSupport();
+			resetDismissals();
+			startProfile({ userId, demo });
+		}
+	}, [ready, userId, sessionId, demo]);
 
 	useEffect(() => {
 		const sub = AppState.addEventListener('change', (next) => {
-			if (next === 'active') refreshData();
+			if (next === 'active') {
+				refreshProfile();
+				refreshData();
+			}
 		});
 		return () => sub.remove();
 	}, []);

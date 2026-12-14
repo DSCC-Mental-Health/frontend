@@ -10,6 +10,7 @@ import {
 	previewCode,
 	splitCode,
 } from '@/data/platoon-store';
+import { useProfile } from '@/data/profile-store';
 import { useAuth } from '@clerk/expo';
 import { Redirect, useLocalSearchParams, useRouter } from 'expo-router';
 import { useEffect, useRef, useState } from 'react';
@@ -102,6 +103,7 @@ export default function JoinScreen() {
 	const padding = useScreenPadding({ bottom: 20, bottomGap: 8 });
 	const router = useRouter();
 	const { isLoaded, isSignedIn } = useAuth();
+	const { profile } = useProfile();
 	const { from } = useLocalSearchParams();
 	const fromOnboarding = from === 'onboarding';
 
@@ -136,6 +138,7 @@ export default function JoinScreen() {
 
 	if (!isLoaded) return null;
 	if (!isSignedIn) return <Redirect href="/login" />;
+	if (profile?.isDemo || profile?.role === 'commander') return <Redirect href="/settings" />;
 
 	// Only an answer about the code on screen counts.
 	const current = code && answer?.code === code ? answer : null;
@@ -224,8 +227,7 @@ export default function JoinScreen() {
 							</Text>
 							<View className="h-2" />
 							<Text className="w-full font-inter text-callout text-ink-muted">
-								Your section commander shares a code at your first briefing. It links you to
-								your platoon&rsquo;s and section&rsquo;s totals — not to your name.
+								Your section commander shares a code at your first briefing. It links your account to your company, platoon and section.
 							</Text>
 
 							<View className="h-8" />
@@ -298,27 +300,26 @@ export default function JoinScreen() {
 							<View className="h-6" />
 							<SeeList
 								tone="calm"
-								title="Your commanders see"
+								title="What commanders can do"
 								mark="•"
 								items={[
-									'Totals for your platoon and your section, like “7 of 32 slept badly 3+ nights”',
-									'Nothing at all for any group with fewer than 10 people in it',
+									'Manage section codes and training schedules within their assigned role.',
+									'Group wellbeing reports are currently off.',
 								]}
 							/>
 							<View className="h-3" />
 							<SeeList
-								title="They never see"
+								title="The commander dashboard does not show"
 								mark="✕"
 								items={[
-									'Your name, or that you use Steady',
+									'Names or lists of recruits',
 									'Your check-ins, journal or mood',
 									'Whether you contacted a support service',
 								]}
 							/>
 							<View className="h-4" />
 							<Text className="w-full font-inter text-footnote text-ink-muted">
-								You can leave your platoon any time in Settings. Your own entries stay yours
-								either way.
+								You can leave in Settings. Temporary entries are not uploaded when you join.
 							</Text>
 						</>
 					)}

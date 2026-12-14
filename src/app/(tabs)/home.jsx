@@ -1,4 +1,6 @@
 import MoodMark from '@/components/MoodMark';
+import ResourceState from '@/components/ResourceState';
+import TextButton from '@/components/ui/TextButton';
 import MilestonePrompt from '@/components/reflection/MilestonePrompt';
 import ToolIcon from '@/components/ToolIcon';
 import SectionHeading from '@/components/ui/SectionHeading';
@@ -14,26 +16,25 @@ import {
 	weekOf,
 } from '@/data/checkin-store';
 import {
-	BMT_WEEKS,
-	bmtDay,
-	bmtWeek,
 	dayKey,
 	partOfDay,
 	timeLabel,
 } from '@/data/dates';
-import home from '@/data/home-placeholder';
+import { useEvents } from '@/data/event-store';
+import { useProfile } from '@/data/profile-store';
+import { refreshData } from '@/data/session';
 import { useJournal } from '@/data/journal-store';
 import {
-	MILESTONES,
 	daysSinceEnd,
 	dismissPrompt,
 	duePrompt,
 	milestoneMood,
-	milestoneWeek,
+	trainingProgress,
 	relativeLabel,
 } from '@/data/milestones';
 import { COPING } from '@/data/onboarding';
-import { findTool } from '@/data/tools';
+import { findInLibrary } from '@/data/tools';
+import { useTools } from '@/data/tool-store';
 import { useUser } from '@clerk/expo';
 import { useIsFocused, useRouter } from 'expo-router';
 import { useReducer } from 'react';
@@ -61,10 +62,10 @@ const TRACK_MIN = 24;
 const LARGE_TEXT = 1.35;
 
 /** The tools picked on I5, which I8 promised would be on the home screen. */
-function quickTools(user) {
-	const picked = user?.unsafeMetadata?.onboarding?.coping ?? [];
+function quickTools(profile, library) {
+	const picked = profile?.copingPreferences ?? [];
 	const ids = COPING.filter((c) => picked.includes(c.id)).map((c) => c.toolId);
-	return (ids.length > 0 ? ids : DEFAULT_TOOLS).map(findTool).filter(Boolean);
+	return (ids.length > 0 ? ids : DEFAULT_TOOLS).map((id) => findInLibrary(id, library)).filter(Boolean);
 }
 
 function dayA11yLabel(day) {
@@ -144,7 +145,7 @@ function MoodKey() {
 	);
 }
 
-/** Home dashboard — "S2 Home dashboard (multi check-in)" (Figma node 178:2). */
+/** Home dashboard. */
 export default function HomeScreen() {
 	const padding = useScreenPadding();
 	const { fontScale } = useWindowDimensions();
@@ -153,13 +154,25 @@ export default function HomeScreen() {
 	const checkins = useCheckins();
 	const { mode, loaded: checkinsLoaded, error: checkinError } = useCheckinStatus();
 	const entries = useJournal();
+	const { profile } = useProfile();
+	const schedule = useEvents();
+	const upcoming = useEvents(true);
+	const library = useTools();
+	const quick = quickTools(profile, library.data);
 	// The prompt sheet is a modal, so it must not open while another tab is showing.
 	const focused = useIsFocused();
-	// Dismissals live in data/milestones.js; this re-renders Home after one.
+	// Dismissals live in data/milestones.js. Render again after one.
 	const [, refresh] = useReducer((n) => n + 1, 0);
 
 	const now = new Date();
-	const prompt = focused ? duePrompt(entries, now) : null;
+	const progress = trainingProgress(profile?.company, now);
+	const events = schedule.data ?? [];
+	const recent = events.filter((m) => {
+		const days = daysSinceEnd(m, now);
+		return days !== null && days > 0 && days <= 7;
+	});
+	const strip = [...recent, ...(upcoming.data ?? [])];
+	const prompt = focused ? duePrompt(entries, now, events) : null;
 
 	// Every way out of the sheet means "not today", including going on to the
 	// flow — closing that flow shouldn't bring the sheet straight back.
@@ -177,39 +190,33 @@ export default function HomeScreen() {
 	const latest = latestToday(checkins, now);
 	const chipsWrap = fontScale >= LARGE_TEXT;
 
-	const greeting = user?.firstName
-		? `${partOfDay(now)}, ${user.firstName}`
-		: `Good ${partOfDay(now).toLowerCase()}`;
-
-	// Clerk types firstName/lastName as `string | null`, and email + password
-	// sign-ups have neither, so indexing them directly throws for exactly the
-	// accounts this app creates. Fall back to the email, then to a placeholder.
-	const initials =
-		[user?.firstName?.[0], user?.lastName?.[0]].filter(Boolean).join('') ||
-		user?.primaryEmailAddress?.emailAddress?.[0]?.toUpperCase() ||
-		'?';
+	const name = profile?.displayName || user?.firstName;
+	const greeting = name ? `${partOfDay(now)}, ${name}` : `Good ${partOfDay(now).toLowerCase()}`;
+	const initials = name?.split(/\s+/).map((word) => word[0]).slice(0, 2).join('').toUpperCase()
+		|| user?.primaryEmailAddress?.emailAddress?.[0]?.toUpperCase() || '?';
 
 	// The mood is logged on tap, before any writing; the check-in screen only
 	// adds words to it. One check-in a day: once there is one, the card shows
 	// it and offers writing about it instead of the chips.
 	function logMood(mood) {
 		const checkin = addCheckin(mood);
+		if (!checkin) return;
 		router.push({
 			pathname: '/check-in',
-			params: { mood: checkin.mood, checkin: checkin.id },
+			params: { checkin: checkin.id },
 		});
 	}
 
 	function writeAboutToday() {
 		router.push({
 			pathname: '/check-in',
-			params: { mood: latest.mood, checkin: latest.id },
+			params: { checkin: latest.id },
 		});
 	}
 
 	// Until the backend has said whether there's a check-in today, the chips
 	// wait, so a tap can't race the answer.
-	const waiting = mode === 'remote' && !checkinsLoaded && !checkinError;
+	const waiting = mode === 'idle' || (mode === 'remote' && !checkinsLoaded);
 
 	return (
 		<View className="flex-1 bg-canvas">
@@ -229,9 +236,9 @@ export default function HomeScreen() {
 						>
 							{greeting}
 						</Text>
-						<Text className="font-inter text-footnote text-ink-muted">
-							Day {bmtDay(now)} · Week {bmtWeek(now)} of {BMT_WEEKS}
-						</Text>
+						{progress ? (
+							<Text className="font-inter text-footnote text-ink-muted">{progress.label}</Text>
+						) : null}
 					</View>
 					{/* Avatar placeholder — the frame has no image here either. */}
 					<Pressable
@@ -253,7 +260,7 @@ export default function HomeScreen() {
 				<View className="w-full flex-row items-end">
 					{week.map((day) => (
 						<WeekDay
-							key={day.letter + day.date.getDate()}
+							key={dayKey(day.date)}
 							day={day}
 							onPress={() => router.push(`/journal?day=${dayKey(day.date)}`)}
 						/>
@@ -281,12 +288,17 @@ export default function HomeScreen() {
 						{latest ? `Today: ${latest.mood}` : 'How’s today been?'}
 					</Text>
 					<Text className="w-full font-inter text-footnote text-white">
-						{latest
-							? `You checked in at ${timeLabel(latest.createdAt)}. That's today's check-in done; you can still write about it.`
-							: waiting
-								? 'Loading today’s check-in…'
-								: 'One tap is enough. Writing more is up to you.'}
+						{latest?.pending ? 'Saving your check-in…'
+							: latest ? `You checked in at ${timeLabel(latest.createdAt)}. You can still write about it.`
+								: checkinError ? 'Your check-in couldn’t be confirmed.'
+									: waiting ? 'Loading today’s check-in…'
+										: 'One tap is enough. Writing more is up to you.'}
 					</Text>
+					{latest?.local || mode === 'demo' || mode === 'local' ? (
+						<Text className="font-inter text-footnote text-white">
+							This check-in is temporary. It disappears when you sign out, reload or close the app.
+						</Text>
+					) : null}
 					{latest ? (
 						<Pressable
 							accessibilityRole="button"
@@ -322,9 +334,12 @@ export default function HomeScreen() {
 						</View>
 					)}
 					{checkinError ? (
-						<Text accessibilityRole="alert" className="w-full font-inter-semibold text-footnote text-white">
-							{checkinError}
-						</Text>
+						<>
+							<Text accessibilityRole="alert" className="w-full font-inter-semibold text-footnote text-white">
+								{checkinError}
+							</Text>
+							<TextButton label="Try again" variant="navLight" onPress={refreshData} />
+						</>
 					) : null}
 				</View>
 
@@ -338,13 +353,11 @@ export default function HomeScreen() {
 
 				<View className="h-2" />
 
-				{/* TODO: placeholder insight until the insights API exists. */}
-				<View className="w-full gap-2 overflow-hidden rounded-lg bg-calm-surface px-4 py-4">
+				<View className="w-full gap-2 rounded-lg bg-calm-surface px-4 py-4">
 					<Text className="w-full font-inter-semibold text-body text-ink">
-						{home.insight.title}
-					</Text>
-					<Text className="w-full font-inter text-caption text-ink-muted">
-						{home.insight.body}
+						{checkinsLoaded
+							? `${week.filter((day) => day.checkins.length).length} of 7 days checked in this week`
+							: 'See your check-in history'}
 					</Text>
 				</View>
 
@@ -358,37 +371,28 @@ export default function HomeScreen() {
 
 				<View className="h-2" />
 
-				<ScrollView
-					horizontal
-					showsHorizontalScrollIndicator={false}
-					contentContainerStyle={{ gap: 8 }}
-				>
-					{/* The last week's milestones and the ones ahead. */}
-					{MILESTONES.filter((m) => daysSinceEnd(m, now) <= 7).map((milestone) => {
-						const mood = milestoneMood(entries, milestone, now);
+				{schedule.error ? (
+					<ResourceState resource={schedule} label="your company schedule" />
+				) : !strip.length || upcoming.error ? (
+					<ResourceState resource={upcoming} label="your company schedule"
+						empty={upcoming.demo ? 'The demo has no company schedule.' : 'No milestones in the last week or next 14 days.'} />
+				) : null}
+				<ScrollView horizontal showsHorizontalScrollIndicator={false} contentContainerStyle={{ gap: 8 }}>
+					{strip.map((milestone) => {
+						const mood = milestoneMood(entries, milestone);
 						return (
-							<View
-								key={milestone.id}
-								accessible
-								accessibilityLabel={`${milestone.title}, week ${milestoneWeek(milestone)}, ${
-									mood ?? relativeLabel(milestone, now)
-								}`}
-								className="gap-2 overflow-hidden rounded-md border border-hairline bg-white px-3 py-3"
-							>
+							<View key={milestone.id} accessible
+								className="gap-2 rounded-md border border-hairline bg-white px-3 py-3">
 								{mood ? (
 									<MoodMark mood={mood} />
 								) : (
 									<View className="size-2.5 rounded-full border-2 border-dashed border-ink-faint" />
 								)}
-								<Text
-									className={`font-inter-semibold text-subhead ${
-										mood ? 'text-ink' : 'text-ink-muted'
-									}`}
-								>
+								<Text className="font-inter-semibold text-subhead text-ink">
 									{milestone.title}
 								</Text>
-								<Text className="font-inter-medium text-caption text-ink-faint">
-									Wk {milestoneWeek(milestone)}
+								<Text className="font-inter-medium text-caption text-ink-muted">
+									{relativeLabel(milestone, now)} · {milestone.scheduledDate}
 								</Text>
 							</View>
 						);
@@ -397,17 +401,21 @@ export default function HomeScreen() {
 
 				<View className="h-4" />
 
-				<SectionHeading
-					title="Quick tools"
-					action="All tools"
-					onAction={() => router.push('/tools')}
-				/>
+				{!library.join || quick.length > 0 ? (
+					<SectionHeading
+						title="Quick tools"
+						action="All tools"
+						onAction={() => router.push('/tools')}
+					/>
+				) : null}
 
 				<View className="h-2" />
 
-				{/* Wraps to a second row when more than two tools were picked. */}
+				{!quick.length && !library.join ? (
+					<ResourceState resource={library} label="your tools" empty="No quick tools are available yet." />
+				) : null}
 				<View className="w-full flex-row flex-wrap gap-2">
-					{quickTools(user).map((tool) => (
+					{quick.map((tool) => (
 						<Pressable
 							key={tool.id}
 							accessibilityRole="button"

@@ -1,5 +1,7 @@
-import { api } from '@/lib/api';
-import { refreshData } from './session';
+import { api, assertActive } from '@/lib/api';
+import { membershipChanged } from './session';
+import { refreshProfile } from './profile-store';
+import { resetSupport, refreshSupport } from './support-store';
 import { useEffect, useSyncExternalStore } from 'react';
 
 /**
@@ -68,6 +70,24 @@ const EMPTY = { link: null, loaded: false, error: null };
 
 let state = EMPTY;
 let inFlight = null;
+let scope = new AbortController();
+
+export function resetPlatoon() {
+	scope.abort();
+	scope = new AbortController();
+	inFlight = null;
+	set(EMPTY);
+}
+
+function changed(link) {
+	// A GET started before the write must never roll it back.
+	inFlight = null;
+	set({ link, loaded: true, error: null });
+	resetSupport();
+	membershipChanged(Boolean(link));
+	refreshProfile();
+	refreshSupport();
+}
 const listeners = new Set();
 
 function set(next) {
@@ -83,17 +103,21 @@ function subscribe(listener) {
 /** Asks the backend who the recruit is linked to. Never throws. */
 export function refreshPlatoon() {
 	if (inFlight) return inFlight;
-	inFlight = api('/api/join')
-		.then((data) => set({ link: toLink(data.link), loaded: true, error: null }))
+	const request = api('/api/join', { signal: scope.signal })
+		.then((data) => {
+			if (inFlight === request) set({ link: toLink(data.link), loaded: true, error: null });
+		})
 		.catch((error) => {
+			if (inFlight !== request) return;
 			// Signed out: forget the last person's link.
 			if (error?.code === 'SIGNED_OUT') set(EMPTY);
 			// Otherwise keep what was already loaded, and say why if nothing was.
 			else if (!state.loaded) set({ ...state, error: error?.message ?? 'Something went wrong.' });
 		})
 		.finally(() => {
-			inFlight = null;
+			if (inFlight === request) inFlight = null;
 		});
+	inFlight = request;
 	return inFlight;
 }
 
@@ -108,24 +132,25 @@ export async function previewCode(code, { signal } = {}) {
 
 /** Joins that section (or moves to it). Throws `ApiError` like `previewCode`. */
 export async function joinPlatoon(code) {
-	const data = await api('/api/join', { method: 'POST', body: { code } });
+	const { signal } = scope;
+	const data = await api('/api/join', { method: 'POST', body: { code }, signal });
+	assertActive(signal);
 	const link = toLink(data.link);
-	set({ link, loaded: true, error: null });
-	// The backend keeps check-ins and journal entries for enrolled recruits only.
-	refreshData();
+	changed(link);
 	return link;
 }
 
 /** Stops counting toward group totals. Their own entries aren't touched. */
 export async function leavePlatoon() {
-	await api('/api/join', { method: 'DELETE' });
-	set({ link: null, loaded: true, error: null });
-	refreshData();
+	const { signal } = scope;
+	await api('/api/join', { method: 'DELETE', signal });
+	assertActive(signal);
+	changed(null);
 }
 
 /** `{ link, loaded, error }`, refreshed each time a screen using it opens. */
 export function usePlatoon() {
-	const current = useSyncExternalStore(subscribe, () => state);
+	const current = useSyncExternalStore(subscribe, () => state, () => EMPTY);
 	useEffect(() => {
 		refreshPlatoon();
 	}, []);
