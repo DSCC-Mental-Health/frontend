@@ -49,7 +49,7 @@ export const PRIVACY_PANELS = [
 	{
 		tone: 'teal',
 		title: 'Your entries',
-		body: 'Once you join a company, you can save entries to your account. Until then, entries are temporary. Logging out, reloading or closing the app clears temporary entries.',
+		body: 'Once you join a company, you can save entries to your account.',
 	},
 	{
 		tone: 'sand',
@@ -126,7 +126,7 @@ export const STEPS = [
 		node: '17:68',
 		progress: 100,
 		title: "Review your setup",
-		body: "Save these preferences to your account. You can change them in Settings.",
+		body: "Save these preferences to your account.",
 		cta: 'Save and continue',
 	},
 ];

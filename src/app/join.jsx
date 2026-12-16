@@ -318,7 +318,7 @@ export default function JoinScreen() {
 							/>
 							<View className="h-4" />
 							<Text className="w-full font-inter text-footnote text-ink-muted">
-								Group wellbeing reports are off. Joining does not upload temporary entries. You can leave in Settings.
+								Group wellbeing reports are off. You can leave in Settings.
 							</Text>
 						</>
 					)}

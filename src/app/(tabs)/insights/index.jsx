@@ -306,7 +306,7 @@ function EventInsights({ profile }) {
 	if (profile.role === 'unassigned') {
 		return (
 			<Notice
-				text="Join a company to save future check-ins and see event patterns. Temporary entries aren’t uploaded."
+				text="Join a company to save future check-ins and see event patterns."
 				action="Join your platoon"
 				onPress={() => router.push('/join?from=settings')}
 			/>
@@ -346,12 +346,7 @@ export default function InsightsScreen() {
 			<Text accessibilityRole="header" className="font-inter-bold text-large-title text-ink">
 				Insights
 			</Text>
-			{mode === 'demo' || mode === 'local' ? (
-				<Notice text={mode === 'demo'
-					? 'Demo counts include sample check-ins. Changes last only for this session.'
-					: 'These check-ins are temporary. Logging out, reloading or closing the app clears them.'}
-				/>
-			) : null}
+			{mode === 'demo' ? <Notice text="Demo counts include sample check-ins." /> : null}
 			{hasStart ? <RangeToggle value={range} onChange={setRange} /> : null}
 
 			<SummaryCard {...ai} onSettings={() => router.push('/settings')} />

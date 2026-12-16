@@ -8,7 +8,7 @@ import TextButton from '@/components/ui/TextButton';
 import useScreenPadding from '@/components/ui/useScreenPadding';
 import { GUTTER } from '@/constants/layout';
 import { useEvents } from '@/data/event-store';
-import { TEMPORARY_NOTICE, add as addJournalEntry, useJournal } from '@/data/journal-store';
+import { add as addJournalEntry, useJournal } from '@/data/journal-store';
 import {
 	CONCERNS,
 	FEELINGS,
@@ -150,7 +150,8 @@ function ExpectScreen() {
 				</Text>
 				<View className="h-3" />
 				<Text className="w-full font-inter text-body text-ink-muted">
-					{TEMPORARY_NOTICE}
+					Writing down what you&rsquo;re expecting now gives you something to compare against
+					afterwards.
 				</Text>
 				{saveError ? <Text accessibilityRole="alert" className="font-inter text-footnote text-danger">{saveError}</Text> : null}
 
@@ -196,7 +197,7 @@ function ExpectScreen() {
 				<View className="min-h-6 flex-1" />
 			</ScrollView>
 
-			<Button label="Keep for this session" disabled={!dirty} onPress={save} />
+			<Button label="Save" disabled={!dirty} onPress={save} />
 			<View className="h-3" />
 			<Button label="Not now" tone="secondary" onPress={notNow} />
 

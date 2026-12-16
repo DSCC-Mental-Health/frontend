@@ -1,5 +1,4 @@
 import Sheet from '@/components/Sheet';
-import Preferences from '@/components/settings/Preferences';
 import BackButton from '@/components/ui/BackButton';
 import Button from '@/components/ui/Button';
 import ListRow from '@/components/ui/ListRow';
@@ -7,7 +6,6 @@ import useScreenPadding from '@/components/ui/useScreenPadding';
 import { CALM } from '@/constants/colors';
 import { isDemoUser } from '@/constants/demo';
 import { GUTTER } from '@/constants/layout';
-import { AI_EXPLANATION } from '@/data/onboarding';
 import { shortPlatoonName, usePlatoon } from '@/data/platoon-store';
 import { deleteAccount, refreshProfile, useProfile } from '@/data/profile-store';
 import { useAiSummaries } from '@/lib/ai-summaries';
@@ -17,6 +15,10 @@ import { Redirect, useRouter } from 'expo-router';
 import { useState } from 'react';
 import { ScrollView, Switch, Text, View } from 'react-native';
 
+/**
+ * The AI summaries consent from Insights. Off until they say yes; never
+ * "not asked yet" here, since this screen is where they change their mind.
+ */
 function AiSummariesRow() {
 	const { enabled, set, saving, error } = useAiSummaries();
 
@@ -24,10 +26,10 @@ function AiSummariesRow() {
 		<View className="w-full gap-2 overflow-hidden rounded-lg border border-hairline bg-white px-4 py-4">
 			<View className="w-full flex-row items-center justify-between gap-3">
 				<Text className="flex-1 font-inter-semibold text-body text-ink">
-					AI summaries
+					AI weekly summaries
 				</Text>
 				<Switch
-					accessibilityLabel="AI summaries"
+					accessibilityLabel="AI weekly summaries"
 					value={enabled === true}
 					disabled={saving}
 					onValueChange={set}
@@ -35,8 +37,14 @@ function AiSummariesRow() {
 				/>
 			</View>
 			<Text className="w-full font-inter text-footnote text-ink-muted">
-				{AI_EXPLANATION}
+				When on, your check-ins and journal entries are sent to an AI model
+				(Claude) to write a short summary on Insights. Your unit never sees it.
 			</Text>
+			{saving ? (
+				<Text accessibilityLiveRegion="polite" className="w-full font-inter text-footnote text-ink-muted">
+					Saving…
+				</Text>
+			) : null}
 			{error ? (
 				<Text
 					accessibilityRole="alert"
@@ -81,11 +89,11 @@ function LogOutSheet({ visible, busy, error, onConfirm, onCancel }) {
 
 			<View className="w-full gap-1 overflow-hidden rounded-lg border-2 border-calm bg-calm-surface px-4 py-4">
 				<Text className="font-inter-semibold text-subhead text-ink">
-					Temporary entries will be cleared
+					Nothing is deleted
 				</Text>
 				<Text className="w-full font-inter text-footnote text-ink-muted">
-					Entries kept only on this device disappear when you log out, reload or close the app.
-					Check that any saves have finished first. Logging out also cancels reminders on this device.
+					Your entries stay saved. Everything will be exactly as you left it
+					when you log back in.
 				</Text>
 			</View>
 
@@ -209,7 +217,7 @@ export default function SettingsScreen() {
 	const { isLoaded: authLoaded, isSignedIn, signOut } = useAuth();
 	const { isLoaded: userLoaded, user } = useUser();
 
-	const { profile, error, saving } = useProfile();
+	const { profile, error } = useProfile();
 	const [confirming, setConfirming] = useState(false);
 	const [busy, setBusy] = useState(false);
 	const [logoutError, setLogoutError] = useState(null);
@@ -310,11 +318,7 @@ export default function SettingsScreen() {
 
 				{!demo ? (
 					<>
-						{profile ? (
-							<Section title="PERSONALISE">
-								<Preferences key={profile.id} profile={profile} disabled={saving} />
-							</Section>
-						) : (
+						{profile ? null : (
 							<View className="gap-2">
 								<Text className="font-inter text-subhead text-ink">
 									{error || 'Loading your preferences…'}
@@ -325,7 +329,7 @@ export default function SettingsScreen() {
 
 						{profile && profile.role !== 'commander' ? <PlatoonSection /> : null}
 
-						{profile?.role === 'recruit' || profile?.aiSummaries ? (
+						{profile ? (
 							<Section title="PRIVACY">
 								<AiSummariesRow />
 							</Section>
@@ -344,7 +348,7 @@ export default function SettingsScreen() {
 					{demo ? (
 						<Text className="w-full text-center font-inter text-footnote text-ink-muted">
 							The shared demo keeps entries in memory only. Log in with your own
-							account to change preferences or join a company.
+							account to join a company.
 						</Text>
 					) : (
 						<Button

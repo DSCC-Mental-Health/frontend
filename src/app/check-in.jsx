@@ -24,7 +24,6 @@ import {
 } from '@/data/checkin-store';
 import { partOfDay } from '@/data/dates';
 import {
-	TEMPORARY_NOTICE,
 	add as addJournalEntry,
 	useJournalStatus,
 } from '@/data/journal-store';
@@ -63,7 +62,7 @@ function QuestionCard({ question }) {
 }
 
 /** L4 Saved (node 23:2). Scrolls so the tools and button survive large text. */
-function Saved({ temporary, onDone, onOpenTool }) {
+function Saved({ onDone, onOpenTool }) {
 	const padding = useScreenPadding({
 		top: 80,
 		topGap: 36,
@@ -95,7 +94,7 @@ function Saved({ temporary, onDone, onOpenTool }) {
 				accessibilityRole="header"
 				className="w-full font-inter-bold text-large-title text-ink"
 			>
-				{temporary ? 'Kept for this session.' : 'Saved.'}
+				Saved.
 			</Text>
 
 			<View className="h-3" />
@@ -108,12 +107,10 @@ function Saved({ temporary, onDone, onOpenTool }) {
 
 			<View className="w-full gap-2 overflow-hidden rounded-lg bg-calm-surface px-5 py-4">
 				<Text className="w-full font-inter-semibold text-subhead text-calm-strong">
-					{temporary ? 'Temporary entry' : 'Private journal'}
+					Private journal
 				</Text>
 				<Text className="w-full font-inter text-callout text-ink">
-					{temporary
-						? TEMPORARY_NOTICE
-						: 'Your commanders and section mates cannot see this entry.'}
+					Your commanders and section mates cannot see this entry.
 				</Text>
 			</View>
 
@@ -260,7 +257,6 @@ function CheckInScreen() {
 	if (step === 'saved') {
 		return (
 			<Saved
-				temporary={Boolean(entry?.local)}
 				onDone={dismiss}
 				// Replace rather than push, so closing the tool lands on home instead
 				// of back on this saved screen.
@@ -344,7 +340,7 @@ function CheckInScreen() {
 					{header}
 
 					<Text className="w-full font-inter text-body text-ink-muted">
-						{temporary ? TEMPORARY_NOTICE : 'Want to say a bit more?'}
+						Thanks for logging that. Want to say a bit more?
 					</Text>
 
 					{checkinError ? (
@@ -415,15 +411,13 @@ function CheckInScreen() {
 				</ScrollView>
 
 				<Text className="w-full text-center font-inter text-footnote text-ink-muted">
-					{temporary
-						? 'This writing is temporary.'
-						: 'You can delete this entry any time.'}
+					Only you can read this. You can delete it anytime.
 				</Text>
 
 				<View className="h-3" />
 
 				<Button
-					label={temporary ? 'Save entry' : 'Save entry'}
+					label="Save entry"
 					disabled={!dirty}
 					busy={saving}
 					busyLabel="Saving…"

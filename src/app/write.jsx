@@ -8,7 +8,7 @@ import useScreenPadding from '@/components/ui/useScreenPadding';
 import { INK_FAINT } from '@/constants/colors';
 import { GUTTER } from '@/constants/layout';
 import { PROMPTS } from '@/data/check-in-prompts';
-import { TEMPORARY_NOTICE, add, fetchPrompt, useJournalStatus } from '@/data/journal-store';
+import { add, fetchPrompt, useJournalStatus } from '@/data/journal-store';
 import { HOME_PROMPT } from '@/data/tools';
 import { useFollowUpChoice } from '@/lib/ai-follow-ups';
 import { useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
@@ -174,7 +174,7 @@ function WriteScreen() {
 				>
 					<TextButton label="Cancel" onPress={cancel} />
 					<TextButton
-						label={saving ? 'Saving…' : temporary ? 'Save' : 'Save'}
+						label={saving ? 'Saving…' : 'Save'}
 						variant="navStrong"
 						disabled={!canSave || saving}
 						onPress={save}
@@ -289,7 +289,7 @@ function WriteScreen() {
 					<View className="min-h-6 flex-1" />
 
 					<Text className="w-full text-center font-inter text-footnote text-ink-muted">
-						{temporary ? TEMPORARY_NOTICE : 'Save to your private journal. You can delete the entry any time.'}
+						Only you can read this. You can delete it anytime.
 					</Text>
 				</ScrollView>
 			</View>

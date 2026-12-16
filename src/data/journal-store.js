@@ -110,7 +110,6 @@ let state = EMPTY;
 let inFlight = null;
 let scope = new AbortController();
 
-export const TEMPORARY_NOTICE = 'Only in this session. Closing or reloading the app or logging out clears it. Joining a platoon won’t upload it.';
 const listeners = new Set();
 
 function set(patch) {

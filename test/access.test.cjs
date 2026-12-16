@@ -28,7 +28,6 @@ function screens() {
 		'@/components/Sheet': 'Sheet',
 		'@/components/ui/BackButton': 'BackButton',
 		'@/components/ui/ListRow': 'ListRow',
-		'@/components/settings/Preferences': 'Preferences',
 		'@/data/onboarding': {},
 		'@/data/platoon-store': {},
 		'@/lib/ai-summaries': {},

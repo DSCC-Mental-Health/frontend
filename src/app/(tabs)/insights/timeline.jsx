@@ -162,7 +162,7 @@ export default function TimelineScreen() {
 
 			{events.length ? (
 				<Text className="w-full font-inter text-caption text-ink-muted">
-					Your company sets these dates. Reflections are temporary and disappear when you sign out or close the app.
+					Your company sets these dates.
 				</Text>
 			) : null}
 		</ScrollView>

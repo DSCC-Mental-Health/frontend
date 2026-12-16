@@ -8,7 +8,6 @@ import useScreenPadding from '@/components/ui/useScreenPadding';
 import { INK_FAINT } from '@/constants/colors';
 import { GUTTER } from '@/constants/layout';
 import {
-	TEMPORARY_NOTICE,
 	bmtDay,
 	dayLabel,
 	kindLabel,
@@ -284,10 +283,10 @@ function EntryScreen() {
 
 					<View className="w-full gap-1 overflow-hidden rounded-lg bg-calm-surface px-4 py-4">
 						<Text className="w-full font-inter-semibold text-footnote text-calm-strong">
-							{entry.local ? 'Temporary entry' : 'Private journal'}
+							Private journal
 						</Text>
 						<Text className="w-full font-inter text-footnote text-ink-muted">
-							{entry.local ? TEMPORARY_NOTICE : 'Your commanders and section mates cannot see this entry.'}
+							Your commanders and section mates cannot see this entry.
 						</Text>
 					</View>
 

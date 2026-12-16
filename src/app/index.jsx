@@ -86,7 +86,7 @@ export default function WelcomeScreen() {
 						Your check-ins and journal
 					</Text>
 					<Text className="text-center font-inter text-footnote text-ink-muted">
-						Join a company to save entries to your account. Until then, entries are temporary.
+						Join a company to save entries to your account.
 					</Text>
 				</View>
 

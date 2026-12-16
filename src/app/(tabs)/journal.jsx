@@ -9,7 +9,6 @@ import { MOODS } from '@/data/check-in-prompts';
 import { describe, onDay, useCheckins } from '@/data/checkin-store';
 import { dayKey, parseDay } from '@/data/dates';
 import {
-	TEMPORARY_NOTICE,
 	bmtDay,
 	dayLabel,
 	groupByDay,
@@ -49,7 +48,7 @@ function matches(entry, query) {
 /** One entry card (node 28:23): first prompt and the start of its answer. */
 function EntryCard({ entry, onPress }) {
 	const first = entry.parts[0] ?? { text: '' };
-	const kind = kindLabel(entry.kind) + (entry.local ? ' · Temporary' : '');
+	const kind = kindLabel(entry.kind);
 
 	return (
 		<Pressable
@@ -100,8 +99,7 @@ function EntryCard({ entry, onPress }) {
 }
 
 function storageNotice({ mode, loaded, error }) {
-	if (mode === 'demo') return 'Shared demo with sample entries. ' + TEMPORARY_NOTICE;
-	if (mode === 'local') return TEMPORARY_NOTICE;
+	if (mode === 'demo') return 'Shared demo with sample entries.';
 	if (mode !== 'remote') return null;
 	if (error) return error;
 	if (!loaded) return 'Loading your journal…';
@@ -260,7 +258,7 @@ function JournalScreen() {
 
 				<Text className="font-inter text-subhead text-ink-muted">
 					{entries.length} {entries.length === 1 ? 'entry' : 'entries'}
-					{status.mode === 'remote' ? ' · Private journal' : ' · This session only'}
+					 · Only you can read these
 				</Text>
 
 				{notice ? (

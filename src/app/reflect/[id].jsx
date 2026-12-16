@@ -13,7 +13,7 @@ import { MOODS } from '@/data/check-in-prompts';
 import { add as addCheckin } from '@/data/checkin-store';
 import { bmtDay } from '@/data/dates';
 import { useEvents } from '@/data/event-store';
-import { TEMPORARY_NOTICE, add as addJournalEntry, useJournal } from '@/data/journal-store';
+import { add as addJournalEntry, useJournal } from '@/data/journal-store';
 import {
 	EXPECTATIONS,
 	STOOD_OUT,
@@ -65,12 +65,12 @@ function Saved({ events, milestone, answers, run, onTimeline, onDone }) {
 			showsVerticalScrollIndicator={false}
 			contentContainerStyle={{ flexGrow: 1, paddingHorizontal: GUTTER, ...padding }}
 		>
-			<EventTag tone="calm" label={today ? 'TEMPORARY · DAY ' + today : 'TEMPORARY'} />
+			<EventTag tone="calm" label={today ? 'LOGGED · DAY ' + today : 'LOGGED'} />
 			<View className="h-5" />
 			<Heading>{milestone.title}, done.</Heading>
 			<View className="h-3" />
 			<Text className="w-full font-inter text-body text-ink-muted">
-				{TEMPORARY_NOTICE}
+				It&rsquo;s on your timeline now. You can read this back any time.
 			</Text>
 
 			{rows.length > 0 ? (
@@ -273,7 +273,6 @@ function ReflectScreen() {
 					<View className="h-6" />
 					<EventTag label={tag} />
 					<Text className="mt-3 font-inter text-footnote text-ink-muted">
-						Your reflection is temporary. Closing or reloading the app or logging out clears it.
 						If you haven’t checked in today, your mood also becomes your daily check-in.
 					</Text>
 					{saveError ? <Text accessibilityRole="alert" className="font-inter text-footnote text-danger">{saveError}</Text> : null}
@@ -367,7 +366,7 @@ function ReflectScreen() {
 				{step === 0 ? (
 					<Button label="Next" onPress={() => setStep(1)} />
 				) : (
-					<Button label="Keep for this session" disabled={!dirty} onPress={save} />
+					<Button label="Save reflection" disabled={!dirty} onPress={save} />
 				)}
 			</View>
 

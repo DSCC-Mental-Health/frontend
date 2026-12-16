@@ -34,7 +34,7 @@ function LeaveSheet({ visible, busy, error, onLeave, onCancel }) {
 			</Text>
 			<View className="h-3" />
 			<Text className="w-full font-inter text-callout text-ink-muted">
-				Your saved entries stay private. You need to join again to access them in the journal. New entries are temporary while you are outside a company.
+				Your saved entries stay private. You need to join again to access them in the journal.
 			</Text>
 			{error ? (
 				<>

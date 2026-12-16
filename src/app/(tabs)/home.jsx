@@ -294,11 +294,6 @@ export default function HomeScreen() {
 									: waiting ? 'Loading today’s check-in…'
 										: 'One tap is enough. Writing more is up to you.'}
 					</Text>
-					{latest?.local || mode === 'demo' || mode === 'local' ? (
-						<Text className="font-inter text-footnote text-white">
-							This check-in is temporary. It disappears when you sign out, reload or close the app.
-						</Text>
-					) : null}
 					{latest ? (
 						<Pressable
 							accessibilityRole="button"
