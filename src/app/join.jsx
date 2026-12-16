@@ -53,7 +53,7 @@ function CodeBox({ part, value, error, ref, onChangeText, onKeyPress, onSubmitEd
 	);
 }
 
-/** Q5's two panels: what commanders see, and what they never see. */
+/** Q5's two panels explain joining and privacy. */
 function SeeList({ title, items, mark, tone }) {
 	const calm = tone === 'calm';
 	const strong = calm ? 'text-calm-strong' : 'text-accent-strong';
@@ -300,26 +300,25 @@ export default function JoinScreen() {
 							<View className="h-6" />
 							<SeeList
 								tone="calm"
-								title="What commanders can do"
+								title="What joining lets you do"
 								mark="•"
 								items={[
-									'Manage section codes and training schedules within their assigned role.',
-									'Group wellbeing reports are currently off.',
+									'See your company’s training schedule.',
+									'Save new check-ins and journal entries to your account.',
 								]}
 							/>
 							<View className="h-3" />
 							<SeeList
-								title="The commander dashboard does not show"
+								title="What Steady keeps private from commanders"
 								mark="✕"
 								items={[
-									'Names or lists of recruits',
 									'Your check-ins, journal or mood',
 									'Whether you contacted a support service',
 								]}
 							/>
 							<View className="h-4" />
 							<Text className="w-full font-inter text-footnote text-ink-muted">
-								You can leave in Settings. Temporary entries are not uploaded when you join.
+								Group wellbeing reports are off. Joining does not upload temporary entries. You can leave in Settings.
 							</Text>
 						</>
 					)}

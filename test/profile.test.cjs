@@ -97,7 +97,7 @@ test('profile and demo never inherit a previous session or a late answer', async
 	await store.refreshProfile();
 	assert.equal(store.useProfile().profile.aiSummaries, false);
 	await assert.rejects(store.saveSettings({ aiSummaries: true }));
-	await assert.rejects(store.exportAccount());
+	await assert.rejects(store.deleteAccount(), { code: 'SIGNED_OUT' });
 	assert.equal(calls, 2);
 });
 
@@ -128,20 +128,19 @@ test('a failed consent change leaves the saved value, a successful change beats 
 	assert.equal(store.useProfile().profile.aiSummaries, true);
 });
 
-test('only the active account can receive an export and signed-out errors reset profile', async () => {
-	const data = { id: 'one', data: {}, exportedAt: '2026-12-14T00:00:00Z' };
-	let request = 0;
-	const { store } = setup((path) => {
-		if (path === '/api/me') return recruit;
-		assert.equal(path, '/api/me/export');
-		if (++request === 1) return data;
-		if (request === 2) return { ...data, id: 'two' };
-		throw new ApiError('SIGNED_OUT', 'Log in again.');
+test('deletion uses the signed-in account without a body and expired sessions clear the profile', async () => {
+	let expired = false;
+	const { store } = setup((path, options) => {
+		assert.equal(path, '/api/me');
+		if (!options) return recruit;
+		assert.deepEqual(options, { method: 'DELETE' });
+		if (expired) throw new ApiError('SIGNED_OUT', 'Log in again.');
+		return { deleted: true };
 	});
 	await store.startProfile({ userId: 'one' });
-	assert.deepEqual(await store.exportAccount(), data);
-	await assert.rejects(store.exportAccount(), { code: 'BAD_RESPONSE' });
-	await assert.rejects(store.exportAccount(), { code: 'SIGNED_OUT' });
+	assert.deepEqual(await store.deleteAccount(), { deleted: true });
+	expired = true;
+	await assert.rejects(store.deleteAccount(), { code: 'SIGNED_OUT' });
 	assert.equal(store.useProfile().profile, null);
 });
 
@@ -161,57 +160,18 @@ test('numeric patterns work without AI and cards are requested only after recrui
 	assert.deepEqual(calls, ['/api/insights/patterns', '/api/insights']);
 });
 
-test('native JSON export cleans its temporary copy even after a failed share', async () => {
-	let copy;
-	class File {
-		constructor(path, name) {
-			assert.equal(path, 'cache');
-			assert.match(name, /\.json$/);
-		}
-		create() { this.exists = true; }
-		write(text) { copy = text; }
-		delete() { copy = null; }
-	}
-	const load = loadSource({
-		'expo-file-system': { File, Paths: { cache: 'cache' } },
-		'expo-sharing': {
-			isAvailableAsync: async () => true,
-			shareAsync: async () => {
-				assert.deepEqual(JSON.parse(copy), { data: {} });
-				throw new Error('Share failed.');
-			},
-		},
-	});
-	await assert.rejects(load('@/lib/download-export').downloadExport({ data: {} }), /Share failed/);
-	assert.equal(copy, null);
-});
-
-test('web export provides a JSON download and releases its URL', async () => {
-	let clicked = false;
-	let released = false;
-	let file;
-	const link = { click() { clicked = true; } };
-	const load = loadSource({}, {
-		document: { createElement: () => link },
-		URL: {
-			createObjectURL(blob) { file = blob; return 'blob:download'; },
-			revokeObjectURL(url) { released = url === 'blob:download'; },
-		},
-		setTimeout: (fn) => fn(),
-	});
-	await load('@/lib/download-export.web').downloadExport({ data: {} });
-	assert.equal(clicked && released, true);
-	assert.equal(link.download, 'steady-export.json');
-	assert.equal(file.type, 'application/json');
-	assert.deepEqual(JSON.parse(await file.text()), { data: {} });
-});
-
-test('staff roles share the commander route without granting edit rights', async () => {
+test('staff keep their verified roles without dashboard or recruit requests', async () => {
 	for (const role of ['CO', 'OC', 'PC', 'PS', 'SC', 'commander']) {
-		const { store } = setup(async () => ({ ...recruit, company: null, role }));
+		const calls = [];
+		const { store } = setup(async (path) => {
+			calls.push(path);
+			return { ...recruit, company: null, role };
+		});
 		const profile = await store.startProfile({ userId: 'one' });
 		assert.equal(profile.role, 'commander');
 		assert.equal(profile.staffRole, role === 'commander' ? undefined : role);
-		assert.equal(profile.canEditHighkeys, undefined);
+		await assert.rejects(store.loadOnboarding());
+		await assert.rejects(store.saveOnboarding(choices));
+		assert.deepEqual(calls, ['/api/me']);
 	}
 });

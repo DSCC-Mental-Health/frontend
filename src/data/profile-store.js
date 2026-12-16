@@ -66,8 +66,7 @@ export async function refreshProfile() {
 	try {
 		const me = await api('/api/me');
 		if (request !== revision) return null;
-		// Route all five staff roles to the same dashboard. Only a fresh scope
-		// response may grant editing controls for the active organisation.
+		// All staff roles share the same restrictions on recruit-only features.
 		const profile = ['CO', 'OC', 'PC', 'PS', 'SC'].includes(me?.role)
 			? { ...me, role: 'commander', staffRole: me.role }
 			: me;
@@ -150,12 +149,6 @@ export async function saveOnboarding(answers) {
 		checkinTime: reminder,
 		onboardingCompleted: true,
 	}, state.profile?.role === 'recruit');
-}
-
-export async function exportAccount() {
-	const result = await requestAccount('/api/me/export');
-	if (!session || result?.id !== session.userId || !result.data || !result.exportedAt) throw badResponse();
-	return result;
 }
 
 export function deleteAccount() {

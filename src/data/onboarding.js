@@ -59,7 +59,7 @@ export const PRIVACY_PANELS = [
 	{
 		tone: 'white',
 		title: 'What your unit sees',
-		body: 'The commander dashboard is designed for group statistics. It does not show individual check-ins or journal entries.',
+		body: 'Steady does not share your check-ins or journal entries with your unit. Group wellbeing reports are off.',
 	},
 ];
 

@@ -13,7 +13,7 @@ function screens() {
 	const mocks = {
 		react: { useState: (initial) => [initial, () => {}], useRef: () => ({}) },
 		'react/jsx-runtime': require('react/jsx-runtime'),
-		'@clerk/expo': { useAuth: () => auth, useSignIn: () => ({}) },
+		'@clerk/expo': { useAuth: () => auth, useSignIn: () => ({}), useUser: () => ({ isLoaded: true }) },
 		'expo-router': {
 			Tabs, Redirect: 'Redirect', usePathname: () => navigation.path,
 			useLocalSearchParams: () => ({}),
@@ -24,7 +24,15 @@ function screens() {
 		'expo-image': { Image: 'Image' },
 		'@/constants/colors': {},
 		'@/constants/layout': {},
-		'@/constants/demo': { DEMO_ACCOUNT: { enabled: false } },
+		'@/constants/demo': { DEMO_ACCOUNT: { enabled: false }, isDemoUser: () => state.profile?.isDemo },
+		'@/components/Sheet': 'Sheet',
+		'@/components/ui/BackButton': 'BackButton',
+		'@/components/ui/ListRow': 'ListRow',
+		'@/components/settings/Preferences': 'Preferences',
+		'@/data/onboarding': {},
+		'@/data/platoon-store': {},
+		'@/lib/ai-summaries': {},
+		'@/lib/reminders': {},
 		'@/components/auth/AuthScreen': { __esModule: true, default: 'AuthScreen', TextLink: 'TextLink' },
 		'@/components/auth/Field': 'Field',
 		'@/components/auth/useAuthErrors': () => ({ banner: () => null, field: () => null, edit: (fn) => fn }),
@@ -45,6 +53,7 @@ function screens() {
 		welcome: load('@/app/index.jsx').default,
 		login: load('@/app/login.jsx').default,
 		tabs: load('@/app/(tabs)/_layout.jsx').default,
+		settings: load('@/app/settings.jsx').default,
 	};
 }
 
@@ -98,4 +107,18 @@ test('the recovered profile decides whether onboarding or tabs open', () => {
 	assert.equal(tabs().type, Tabs);
 	state.profile = { role: 'commander', onboardingCompleted: false };
 	assert.equal(tabs().type, Tabs);
+});
+
+test('Settings keeps account controls without a dashboard or data export', () => {
+	const { auth, state, settings } = screens();
+	auth.isSignedIn = true;
+	for (const role of ['recruit', 'unassigned', 'commander', 'demo']) {
+		state.profile = { role, isDemo: role === 'demo' };
+		const view = settings();
+		assert.equal(button(view, 'Commander dashboard'), null);
+		assert.equal(button(view, 'Export my data'), null);
+		assert.equal(Boolean(button(view, 'Delete account')), role !== 'demo');
+		assert.equal(Boolean(button(view, 'Change password')), role !== 'demo');
+		assert.ok(button(view, 'Log out'));
+	}
 });

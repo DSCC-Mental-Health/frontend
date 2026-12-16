@@ -1,5 +1,4 @@
 import Sheet from '@/components/Sheet';
-import ExportData from '@/components/settings/ExportData';
 import Preferences from '@/components/settings/Preferences';
 import BackButton from '@/components/ui/BackButton';
 import Button from '@/components/ui/Button';
@@ -140,10 +139,10 @@ function DeleteAccountSheet({ visible, busy, error, onConfirm, onCancel }) {
 
 			<View className="w-full gap-1 overflow-hidden rounded-lg border-2 border-danger bg-danger-surface px-4 py-4">
 				<Text className="font-inter-semibold text-subhead text-ink">
-					Keep a copy if you need one
+					Your saved entries will be gone
 				</Text>
 				<Text className="w-full font-inter text-footnote text-ink-muted">
-					Export your data before deleting your account. Files you already exported will stay on your device.
+					If you join Steady again later, you start fresh.
 				</Text>
 			</View>
 
@@ -324,16 +323,13 @@ export default function SettingsScreen() {
 							</View>
 						)}
 
-						{profile?.role === 'commander' ? (
-							<Section title="COMPANY">
-								<ListRow label="Commander dashboard" onPress={() => router.push('/commander')} />
-							</Section>
-						) : profile ? <PlatoonSection /> : null}
+						{profile && profile.role !== 'commander' ? <PlatoonSection /> : null}
 
-						<Section title="PRIVACY">
-							{profile?.role === 'recruit' || profile?.aiSummaries ? <AiSummariesRow /> : null}
-							<ExportData />
-						</Section>
+						{profile?.role === 'recruit' || profile?.aiSummaries ? (
+							<Section title="PRIVACY">
+								<AiSummariesRow />
+							</Section>
+						) : null}
 					</>
 				) : null}
 
@@ -348,7 +344,7 @@ export default function SettingsScreen() {
 					{demo ? (
 						<Text className="w-full text-center font-inter text-footnote text-ink-muted">
 							The shared demo keeps entries in memory only. Log in with your own
-							account to change preferences, join a company or export data.
+							account to change preferences or join a company.
 						</Text>
 					) : (
 						<Button
