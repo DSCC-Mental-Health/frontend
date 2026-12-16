@@ -1,3 +1,4 @@
+import { withJournalSession } from '@/components/journal/withJournalSession';
 import DiscardSheet from '@/components/DiscardSheet';
 import EventTag from '@/components/reflection/EventTag';
 import AnswerBox from '@/components/ui/AnswerBox';
@@ -11,10 +12,10 @@ import { GUTTER } from '@/constants/layout';
 import { MOODS } from '@/data/check-in-prompts';
 import { add as addCheckin } from '@/data/checkin-store';
 import { bmtDay } from '@/data/dates';
+import { useEvents } from '@/data/event-store';
 import { add as addJournalEntry, useJournal } from '@/data/journal-store';
 import {
 	EXPECTATIONS,
-	MILESTONES,
 	STOOD_OUT,
 	easierRun,
 	expectationOf,
@@ -25,7 +26,6 @@ import {
 	milestoneWeek,
 	ordinal,
 } from '@/data/milestones';
-import { useAuth } from '@clerk/expo';
 import { Redirect, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
 import { useEffect, useState } from 'react';
 import { BackHandler, KeyboardAvoidingView, Platform, ScrollView, Text, View } from 'react-native';
@@ -45,11 +45,14 @@ function Label({ children }) {
 }
 
 /** "U4 Reflection saved" (node 187:46). */
-function Saved({ milestone, answers, run, onTimeline, onDone }) {
+function Saved({ events, milestone, answers, run, onTimeline, onDone }) {
 	const padding = useScreenPadding({ top: 80, topGap: 36, bottom: 20, bottomGap: 8 });
 	const expectation = expectationOf(answers.expectation);
 	const easier = answers.expectation >= 4;
-	const next = MILESTONES.find((m) => !isOver(m) && m.id !== milestone.id && m.day > milestone.day);
+	const next = events.find((m) =>
+		!isOver(m) && m.id !== milestone.id && m.day != null && milestone.day != null && m.day > milestone.day,
+	);
+	const today = bmtDay(new Date());
 
 	const rows = [
 		answers.mood ? ['How it went', answers.mood] : null,
@@ -62,7 +65,7 @@ function Saved({ milestone, answers, run, onTimeline, onDone }) {
 			showsVerticalScrollIndicator={false}
 			contentContainerStyle={{ flexGrow: 1, paddingHorizontal: GUTTER, ...padding }}
 		>
-			<EventTag tone="calm" label={`LOGGED · DAY ${bmtDay(new Date())}`} />
+			<EventTag tone="calm" label={today ? 'LOGGED · DAY ' + today : 'LOGGED'} />
 			<View className="h-5" />
 			<Heading>{milestone.title}, done.</Heading>
 			<View className="h-3" />
@@ -90,7 +93,7 @@ function Saved({ milestone, answers, run, onTimeline, onDone }) {
 					<View className="h-4" />
 					<Callout
 						title={`${ordinal(run.length + 1).replace(/^./, (c) => c.toUpperCase())} time running`}
-						body={`${run.map((r) => getMilestone(r.milestoneId)?.title).join(', ')}, and now this — all easier than you expected going in.${
+						body={`${run.map((r) => getMilestone(r.milestoneId, events)?.title).join(', ')}, and now this — all easier than you expected going in.${
 							next ? ` Worth remembering before ${inSentence(next.title)}.` : ''
 						}`}
 					/>
@@ -116,13 +119,14 @@ function Saved({ milestone, answers, run, onTimeline, onDone }) {
  * checked in today, the mood also becomes today's check-in (one a day), which
  * Home's strip shows.
  */
-export default function ReflectScreen() {
+function ReflectScreen() {
 	const padding = useScreenPadding({ bottom: 20, bottomGap: 8 });
 	const router = useRouter();
 	const navigation = useNavigation();
-	const { isLoaded, isSignedIn } = useAuth();
 	const { id } = useLocalSearchParams();
 	const entries = useJournal();
+	const { data: events, loading, error: loadError, retry } = useEvents();
+	const [saveError, setSaveError] = useState(null);
 
 	const [step, setStep] = useState(0);
 	const [saved, setSaved] = useState(false);
@@ -148,17 +152,27 @@ export default function ReflectScreen() {
 		return () => sub.remove();
 	}, [dirty, saved]);
 
-	if (!isLoaded) return null;
-	if (!isSignedIn) return <Redirect href="/login" />;
 
-	const milestone = getMilestone(id);
-	if (!milestone) return <Redirect href="/home" />;
+	if (loading || loadError) {
+		return (
+			<View style={padding} className="flex-1 gap-4 bg-canvas px-5">
+				<TextButton label="Back to timeline" onPress={() => router.replace('/insights/timeline')} />
+				<Text accessibilityRole="alert" className="font-inter text-body text-ink">
+					{loadError ?? 'Loading milestone…'}
+				</Text>
+				{loadError ? <Button label="Try again" onPress={retry} /> : null}
+			</View>
+		);
+	}
+	const milestone = getMilestone(id, events);
+	if (!milestone) return <Redirect href="/insights/timeline" />;
 
 	// Earlier reflections that also went easier than expected, for the
 	// data-backed lines on U2 and U4.
 	const run = easierRun(entries, milestone.id);
 	const quote = expectationQuote(entries, milestone.id);
-	const tag = `${milestone.title.toUpperCase()} · WEEK ${milestoneWeek(milestone)}`;
+	const week = milestoneWeek(milestone);
+	const tag = milestone.title.toUpperCase() + (week ? ' · WEEK ' + week : '');
 
 	function dismiss() {
 		setConfirmingClose(false);
@@ -171,7 +185,7 @@ export default function ReflectScreen() {
 		else dismiss();
 	}
 
-	function save() {
+	async function save() {
 		if (!dirty) return dismiss();
 		const result = expectationOf(expectation);
 		const stoodOut = [tags.join(', '), note.trim()].filter(Boolean).join('. ');
@@ -181,13 +195,19 @@ export default function ReflectScreen() {
 		].filter((part) => part.text);
 
 		// TODO: save reflections with the API once it can hold their answers.
-		addJournalEntry({
-			kind: 'reflection',
-			milestoneId: milestone.id,
-			mood,
-			parts,
-			answers: { mood, expectation, tags, note: note.trim() },
-		});
+		try {
+			await addJournalEntry({
+				kind: 'reflection',
+				milestoneId: milestone.id,
+				mood,
+				parts,
+				answers: { mood, expectation, tags, note: note.trim() },
+			});
+		} catch (error) {
+			setConfirmingClose(false);
+			setSaveError(error?.message ?? 'Could not keep these answers. Try again.');
+			return;
+		}
 		// Returns today's check-in instead if there already is one.
 		if (mood) addCheckin(mood);
 		setConfirmingClose(false);
@@ -203,6 +223,7 @@ export default function ReflectScreen() {
 	if (saved) {
 		return (
 			<Saved
+				events={events}
 				milestone={milestone}
 				answers={{ mood, expectation }}
 				run={run}
@@ -251,6 +272,10 @@ export default function ReflectScreen() {
 				>
 					<View className="h-6" />
 					<EventTag label={tag} />
+					<Text className="mt-3 font-inter text-footnote text-ink-muted">
+						If you haven’t checked in today, your mood also becomes your daily check-in.
+					</Text>
+					{saveError ? <Text accessibilityRole="alert" className="font-inter text-footnote text-danger">{saveError}</Text> : null}
 					<View className="h-4" />
 
 					{step === 0 ? (
@@ -355,3 +380,5 @@ export default function ReflectScreen() {
 		</KeyboardAvoidingView>
 	);
 }
+
+export default withJournalSession(ReflectScreen);

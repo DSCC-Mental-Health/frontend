@@ -2,7 +2,8 @@ import ToolIcon from '@/components/ToolIcon';
 import TextButton from '@/components/ui/TextButton';
 import useScreenPadding from '@/components/ui/useScreenPadding';
 import { GUTTER } from '@/constants/layout';
-import { TOOL_SECTIONS } from '@/data/tools';
+import ResourceState from '@/components/ResourceState';
+import { useTools } from '@/data/tool-store';
 import { useRouter } from 'expo-router';
 import { Fragment } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
@@ -38,6 +39,7 @@ function ToolCard({ tool, onPress }) {
 export default function ToolsScreen() {
 	const padding = useScreenPadding();
 	const router = useRouter();
+	const library = useTools();
 
 	return (
 		<View className="flex-1 bg-canvas">
@@ -66,7 +68,10 @@ export default function ToolsScreen() {
 					paddingBottom: 12,
 				}}
 			>
-				{TOOL_SECTIONS.map((section, s) => (
+				{!library.data?.length ? (
+					<ResourceState resource={library} label="the tools library" empty="No tools are available yet." />
+				) : null}
+				{library.data?.map((section, s) => (
 					<Fragment key={section.title}>
 						{s > 0 ? <View className="h-6" /> : null}
 

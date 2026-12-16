@@ -1,4 +1,4 @@
-import { api } from '@/lib/api';
+import { api, ApiError, assertActive } from '@/lib/api';
 import { useSyncExternalStore } from 'react';
 import { daysAgoAt, startOfDay } from './dates';
 import { moodId, moodName } from './moods';
@@ -108,6 +108,8 @@ const EMPTY = { mode: 'idle', entries: [], loaded: false, error: null };
 
 let state = EMPTY;
 let inFlight = null;
+let scope = new AbortController();
+
 const listeners = new Set();
 
 function set(patch) {
@@ -146,14 +148,15 @@ function put(entry) {
 }
 
 /** Called by session.js when someone signs in or out. */
-export function reset(mode) {
+export function reset(mode, keepLocal = false) {
+	scope.abort();
+	scope = new AbortController();
 	inFlight = null;
+	const entries = keepLocal ? state.entries.filter((item) => item.local) : [];
 	if (mode === 'demo') {
 		set({ ...EMPTY, mode, entries: sortNewestFirst(demoSeed()), loaded: true });
-	} else if (mode === 'local') {
-		set({ ...EMPTY, mode, loaded: true });
 	} else {
-		set({ ...EMPTY, mode });
+		set({ ...EMPTY, mode, entries, loaded: mode === 'local' });
 	}
 }
 
@@ -165,22 +168,33 @@ export function reset(mode) {
 export function load() {
 	if (state.mode !== 'remote') return Promise.resolve();
 	if (inFlight) return inFlight;
+	const { signal } = scope;
+	const before = new Map(state.entries.map((entry) => [entry.id, entry]));
 	inFlight = (async () => {
 		const loaded = [];
 		for (let offset = 0; ; offset += PAGE) {
-			const data = await api(`/api/journal?limit=${PAGE}&offset=${offset}`);
+			const data = await api(`/api/journal?limit=${PAGE}&offset=${offset}`, { signal });
+			assertActive(signal);
 			loaded.push(...data.entries.map(fromApi));
 			if (data.entries.length < PAGE || loaded.length >= data.total) break;
 		}
-		const local = state.entries.filter((e) => e.local);
-		set({ entries: sortNewestFirst([...loaded, ...local]), loaded: true, error: null });
+		// Merge around edits, appends and deletions completed during pagination.
+		const entries = new Map(loaded.map((entry) => [entry.id, entry]));
+		const current = new Map(state.entries.map((entry) => [entry.id, entry]));
+		for (const id of before.keys()) {
+			if (!current.has(id)) entries.delete(id);
+		}
+		for (const [id, entry] of current) {
+			if (entry.local || before.get(id) !== entry) entries.set(id, entry);
+		}
+		set({ entries: sortNewestFirst([...entries.values()]), loaded: true, error: null });
 	})()
 		.catch((error) => {
-			if (!state.loaded) set({ error: error?.message ?? 'Something went wrong.' });
+			if (!signal.aborted) set({ error: error?.message ?? 'Something went wrong.' });
 			throw error;
 		})
 		.finally(() => {
-			inFlight = null;
+			if (!signal.aborted) inFlight = null;
 		});
 	return inFlight;
 }
@@ -208,15 +222,18 @@ function addLocal(entry) {
  * Throws `ApiError` if the backend refuses, so the screen can keep the
  * writing and say why.
  */
-export async function add(entry) {
+export async function add(entry, signal = scope.signal) {
+	assertActive(signal);
+	if (state.mode === 'idle') throw new ApiError('SIGNED_OUT', 'Log in to continue.', 401);
 	const isMilestone = entry.kind === 'reflection' || entry.kind === 'expectation';
-	if (state.mode !== 'remote' || isMilestone) {
+	if (state.mode !== 'remote' || isMilestone || entry.local) {
 		return addLocal({ ...entry, aiFollowUpConsent: false });
 	}
 	const [part] = entry.parts;
 	const prompted = entry.kind === 'prompted' && Boolean(part.prompt);
 	const data = await api('/api/journal', {
 		method: 'POST',
+		signal,
 		body: {
 			entryType: prompted ? 'prompted' : 'free_write',
 			prompt: prompted ? part.prompt : null,
@@ -226,6 +243,7 @@ export async function add(entry) {
 			aiFollowUpConsent: Boolean(entry.aiFollowUpConsent),
 		},
 	});
+	assertActive(signal);
 	const saved = fromApi(data.entry);
 	put(saved);
 	return saved;
@@ -238,8 +256,9 @@ export async function add(entry) {
  * `ApiError`.
  */
 export async function update(id, texts) {
+	const { signal } = scope;
 	const entry = get(id);
-	if (!entry) return;
+	if (!entry) throw new ApiError('ENTRY_NOT_FOUND', 'This entry is no longer available.', 404);
 	const next = entry.parts.map((part, i) => ({ ...part, text: texts[i] ?? part.text }));
 	if (entry.local || state.mode !== 'remote') {
 		put({ ...entry, parts: next });
@@ -252,21 +271,24 @@ export async function update(id, texts) {
 		body.followUpAnswer = next[followUp].text.trim() ? next[followUp].text : null;
 	}
 	if (Object.keys(body).length === 0) return;
-	const data = await api(`/api/journal/${id}`, { method: 'PATCH', body });
+	const data = await api(`/api/journal/${id}`, { method: 'PATCH', body, signal });
+	assertActive(signal);
 	put(fromApi(data.entry));
 }
 
 /** Deletes an entry for good. Throws `ApiError` (the entry stays). */
 export async function remove(id) {
+	const { signal } = scope;
 	const entry = get(id);
 	if (entry && !entry.local && state.mode === 'remote') {
 		try {
-			await api(`/api/journal/${id}`, { method: 'DELETE' });
+			await api(`/api/journal/${id}`, { method: 'DELETE', signal });
 		} catch (error) {
 			// Already gone on the server: carry on and drop it here too.
 			if (error?.code !== 'ENTRY_NOT_FOUND') throw error;
 		}
 	}
+	assertActive(signal);
 	set({ entries: state.entries.filter((e) => e.id !== id) });
 }
 
@@ -280,14 +302,20 @@ const wait = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
  *                                  day used up) or 'unavailable'
  */
 export async function requestFollowUp(id) {
+	const { signal } = scope;
 	const entry = get(id);
 	if (!entry || entry.local || state.mode !== 'remote') {
 		return { question: null, reason: 'unavailable' };
 	}
+	if (!entry.aiFollowUpConsent) return { question: null, reason: 'consent' };
 	for (let attempt = 0; attempt < 2; attempt++) {
 		try {
-			const { followUpQuestion } = await api(`/api/journal/${id}/follow-up`, { method: 'POST' });
-			const current = get(id) ?? entry;
+			assertActive(signal);
+			if (!get(id)?.aiFollowUpConsent) return { question: null, reason: 'consent' };
+			const { followUpQuestion } = await api(`/api/journal/${id}/follow-up`, { method: 'POST', signal });
+			assertActive(signal);
+			const current = get(id);
+			if (!current?.aiFollowUpConsent) return { question: null, reason: 'consent' };
 			put({
 				...current,
 				parts: [
@@ -299,7 +327,7 @@ export async function requestFollowUp(id) {
 		} catch (error) {
 			// Another request is writing it (a double tap): wait, then ask again,
 			// which returns the saved question.
-			if (error?.code === 'FOLLOW_UP_IN_PROGRESS' && attempt === 0) {
+			if (!signal.aborted && error?.code === 'FOLLOW_UP_IN_PROGRESS' && attempt === 0) {
 				await wait(2500);
 				continue;
 			}
@@ -314,7 +342,7 @@ export async function requestFollowUp(id) {
 /** Saves the answer to an entry's follow-up question. Throws `ApiError`. */
 export async function answerFollowUp(id, answer) {
 	const entry = get(id);
-	if (!entry) return;
+	if (!entry) throw new ApiError('ENTRY_NOT_FOUND', 'This entry is no longer available.', 404);
 	const texts = entry.parts.map((p) => (p.followUp ? answer : p.text));
 	await update(id, texts);
 }
@@ -328,7 +356,9 @@ export async function answerFollowUp(id, answer) {
 export async function fetchPrompt() {
 	if (state.mode !== 'remote') return null;
 	try {
-		const data = await api('/api/journal/prompt?type=daily');
+		const { signal } = scope;
+		const data = await api('/api/journal/prompt?type=daily', { signal });
+		assertActive(signal);
 		return data.prompt || null;
 	} catch {
 		return null;
@@ -355,7 +385,7 @@ export function useJournal() {
 /** `{ mode, loaded, error }`. */
 export function useJournalStatus() {
 	const current = useSyncExternalStore(subscribe, () => state, () => state);
-	return { mode: current.mode, loaded: current.loaded, error: current.error };
+	return { mode: current.mode, loaded: current.loaded, error: current.error, signal: scope.signal };
 }
 
 /** Group entries under their day, newest day first. */

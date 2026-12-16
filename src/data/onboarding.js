@@ -9,31 +9,25 @@ export const COPING = [
 
 export const REACH_OUT = [
 	{
-		id: 'ask',
+		id: 'ask_me_first',
 		title: 'Ask me first',
-		body: 'Steady shows you options — paraCounsellor chat, hotline, a buddy — and you decide. Nothing happens without you.',
+		body: 'I’m open to being asked if I want to see support options.',
 	},
 	{
-		id: 'menu',
+		id: 'menu_only',
 		title: 'Just keep it in the menu',
-		body: 'No prompts. Support stays one tap away whenever you want it.',
+		body: 'I prefer to find support myself in the Support tab.',
 	},
 ];
 
 export const REMINDERS = [
 	{
-		id: 'morning',
+		id: '07:30',
 		label: 'After breakfast  ·  07:30',
-		hour: 7,
-		minute: 30,
-		summary: 'Morning check-in set for 07:30.',
 	},
 	{
-		id: 'evening',
+		id: '22:00',
 		label: 'Before lights out  ·  22:00',
-		hour: 22,
-		minute: 0,
-		summary: 'Evening check-in set for 22:00.',
 	},
 ];
 
@@ -43,35 +37,29 @@ export const REMINDER_PROBLEMS = {
 	unavailable: "Couldn't set the reminder on this device. You can still check in any time.",
 };
 
+export const AI_EXPLANATION =
+	'With your permission, Steady sends grouped check-in and tool statistics plus event details to Claude to write insight cards. Your journal text, notes and name stay out of these summaries. You can turn them off in Settings.';
+
 export const PRIVACY_PANELS = [
 	{
 		tone: 'sand',
-		title: 'Collected once, at sign-up',
-		// Reworded off Singpass: the app signs in with email and password now.
-		body: "Your account confirms you're an NSF and stops anyone else signing in as you.",
-		note: "That's all it's used for. It is never attached to anything you write.",
+		title: 'Your account',
+		body: 'Steady uses your account ID to connect your profile, check-ins and journal entries.',
 	},
 	{
 		tone: 'teal',
-		title: 'Yours alone',
-		lines: ['Daily mood check-ins', 'Sleep entries', 'Anything you journal'],
-		note: 'Your identity and your entries are stored apart and never joined in any view a commander can open.',
+		title: 'Your entries',
+		body: 'Once you join a company, you can save entries to your account.',
 	},
 	{
-		// Added after the design review: the AI summary on Insights needs saying
-		// out loud before anyone turns it on. Needs legal/clinical review.
 		tone: 'sand',
-		title: 'AI summaries, only if you say yes',
-		body: 'Off unless you turn them on. When on, your check-ins and journal entries are sent to an AI model (Claude) to write a short weekly summary.',
-		note: 'Your unit never sees it. You can turn it off any time in Settings.',
+		title: 'AI summaries are optional',
+		body: AI_EXPLANATION,
 	},
 	{
 		tone: 'white',
 		title: 'What your unit sees',
-		lines: [
-			'Platoon-level counts only — for example, "4 of 32 reported poor sleep this week."',
-			'No names. No way to work out who.',
-		],
+		body: 'Steady does not share your check-ins or journal entries with your unit. Group wellbeing reports are off.',
 	},
 ];
 
@@ -100,10 +88,9 @@ export const STEPS = [
 		progress: 32,
 		eyebrow: 'NOTICE',
 		title: "Notice how you're doing",
-		body: "One tap each evening. Try it now — how's today been?",
-		// The second sentence is carried over from the cut I4 frame.
+		body: "Try a practice check-in. How’s today been?",
 		footnote:
-			"That's the whole check-in. Ten seconds, once a day. After a week or so, Steady shows you patterns. It describes them; it doesn't diagnose you.",
+			"This practice choice is not saved. You can record your first check-in after setup.",
 		cta: 'Continue',
 	},
 	{
@@ -122,8 +109,8 @@ export const STEPS = [
 		progress: 68,
 		eyebrow: 'REACH OUT',
 		title: 'Reaching out, on your terms',
-		body: 'If a stretch looks heavy, what should Steady do?',
-		footnote: 'Steady never contacts anyone on your behalf without asking you first.',
+		body: 'How would you like to find support?',
+		footnote: 'We’ll save your preference. Automatic prompts aren’t available yet.',
 		cta: 'Continue',
 	},
 	{
@@ -131,20 +118,20 @@ export const STEPS = [
 		node: '17:48',
 		progress: 85,
 		title: 'When should we check in?',
-		body: 'One quiet notification a day. No streaks, no scores.',
+		body: 'Choose a daily reminder or leave all times unselected. Notifications need permission on this device.',
 		cta: 'Continue',
 	},
 	{
 		id: 'ready',
 		node: '17:68',
 		progress: 100,
-		title: "You're set up",
-		body: "Here's what's waiting on your home screen, based on what you picked.",
-		cta: 'Enter Steady',
+		title: "Review your setup",
+		body: "Save these preferences to your account.",
+		cta: 'Save and continue',
 	},
 ];
 
 export const ALWAYS_ON_TOOL = {
 	name: 'Talk to someone',
-	detail: 'Anonymous. Always there.',
+	detail: 'Check what each service shares in Support.',
 };

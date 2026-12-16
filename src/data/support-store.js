@@ -17,6 +17,12 @@ let state = BUNDLED;
 let inFlight = null;
 const listeners = new Set();
 
+export function resetSupport() {
+	inFlight = null;
+	state = BUNDLED;
+	emit();
+}
+
 function emit() {
 	for (const listener of listeners) listener();
 }
@@ -74,8 +80,9 @@ export function fromResponse(data) {
 /** Asks the backend for the list. Safe to call often; never throws. */
 export function refreshSupport() {
 	if (inFlight) return inFlight;
-	inFlight = api('/api/support/resources')
+	const request = api('/api/support/resources')
 		.then((data) => {
+			if (inFlight !== request) return;
 			state = fromResponse(data);
 			emit();
 		})
@@ -83,20 +90,21 @@ export function refreshSupport() {
 			// The backend's list is filtered for one person (their support
 			// preference, their unit's paraCounsellor): don't keep showing it
 			// once they've signed out.
-			if (error?.code === 'SIGNED_OUT' && state !== BUNDLED) {
+			if (inFlight === request && error?.code === 'SIGNED_OUT' && state !== BUNDLED) {
 				state = BUNDLED;
 				emit();
 			}
 		})
 		.finally(() => {
-			inFlight = null;
+			if (inFlight === request) inFlight = null;
 		});
+	inFlight = request;
 	return inFlight;
 }
 
 /** `{ resources, urgent, source }`, refreshed each time a screen opens. */
 export function useSupport() {
-	const current = useSyncExternalStore(subscribe, () => state);
+	const current = useSyncExternalStore(subscribe, () => state, () => BUNDLED);
 	useEffect(() => {
 		refreshSupport();
 	}, []);

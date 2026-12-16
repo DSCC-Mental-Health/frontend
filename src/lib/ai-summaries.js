@@ -1,34 +1,24 @@
-import { useUser } from '@clerk/expo';
+import { saveSettings, useProfile } from '@/data/profile-store';
 import { useState } from 'react';
 
-/**
- * Consent for AI weekly summaries, stored on the Clerk user so it follows the
- * account. `enabled` is null until they've chosen — the Insights card asks
- * then, and nothing is sent to a model before a yes.
- *
- * TODO: the summaries API must check this flag server-side too.
- */
+/** Consent belongs to the server profile. Never use old Clerk metadata to opt someone in. */
 export function useAiSummaries() {
-	const { user } = useUser();
-	const [saving, setSaving] = useState(false);
+	const { profile, saving } = useProfile();
 	const [error, setError] = useState(null);
 
-	const stored = user?.unsafeMetadata?.aiSummaries;
-	const enabled = typeof stored === 'boolean' ? stored : null;
-
 	async function set(value) {
-		if (!user) return;
-		setSaving(true);
+		// Anyone signed in can change it, as on main. Summaries are only written for recruits.
+		// Say why instead of letting the switch snap back with no explanation.
+		if (saving) return;
+		if (!profile) return setError('Your settings are still loading. Try again in a moment.');
+		if (profile.isDemo) return setError('The demo account can’t change this. Log in with your own account.');
 		setError(null);
 		try {
-			// Deep-merges, so onboarding answers and other flags are left alone.
-			await user.updateMetadata({ unsafeMetadata: { aiSummaries: value } });
-		} catch {
-			setError("Couldn't save that. Check your connection and try again.");
-		} finally {
-			setSaving(false);
+			await saveSettings({ aiSummaries: value });
+		} catch (problem) {
+			setError(problem?.message ?? "Couldn't save that. Check your connection and try again.");
 		}
 	}
 
-	return { enabled, set, saving, error };
+	return { enabled: profile?.aiSummaries === true, set, saving, error };
 }

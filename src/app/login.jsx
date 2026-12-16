@@ -19,7 +19,7 @@ function LoggedOutBanner() {
 		<View className="w-full flex-row items-center gap-2 overflow-hidden rounded-md border-2 border-calm bg-calm-surface px-4 py-3">
 			<Text className="font-inter-semibold text-callout text-calm">✓</Text>
 			<Text className="flex-1 font-inter-medium text-footnote text-ink">
-				You&rsquo;ve been logged out. Your data is safe.
+				You&rsquo;ve been logged out.
 			</Text>
 		</View>
 	);
@@ -106,8 +106,17 @@ export default function LogInScreen() {
 		<AuthScreen
 			banner={loggedOut ? <LoggedOutBanner /> : null}
 			title="Welcome back"
-			body="Pick up where you left off. Nothing you’ve written has gone anywhere."
+			body="Log in to see your saved entries and preferences."
 		>
+			<TextButton
+				label="Urgent help"
+				role="link"
+				variant="linkStrong"
+				className="self-start"
+				onPress={() => router.push('/urgent-help')}
+			/>
+			<View className="h-6" />
+
 			{DEMO_ACCOUNT.enabled ? (
 				<>
 					<DemoAccountHint onUse={fillDemoLogin} />

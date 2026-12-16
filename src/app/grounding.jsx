@@ -2,10 +2,9 @@ import Button from '@/components/ui/Button';
 import TextButton from '@/components/ui/TextButton';
 import useScreenPadding from '@/components/ui/useScreenPadding';
 import { GUTTER } from '@/constants/layout';
-import { GROUNDING_STEPS } from '@/data/tools';
-import { useAuth } from '@clerk/expo';
+import ToolLoader from '@/components/tools/ToolLoader';
+import { useToolSession } from '@/data/tool-store';
 import { Image } from 'expo-image';
-import { Redirect, useRouter } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, ScrollView, Text, View } from 'react-native';
 
@@ -42,7 +41,7 @@ function NamedRow({ ticked, onPress }) {
 }
 
 /** Shown after step 5, so finishing is a moment rather than the screen vanishing. */
-function Finished({ onDone }) {
+function Finished({ session }) {
 	const padding = useScreenPadding({ top: 80, topGap: 36, bottom: 40, bottomGap: 16 });
 
 	return (
@@ -66,7 +65,8 @@ function Finished({ onDone }) {
 				this any time.
 			</Text>
 			<View className="flex-1" />
-			<Button label="Close" tone="calm" onPress={onDone} />
+			<Text className="mb-4 font-inter text-footnote text-ink-muted">{session.status}</Text>
+			<Button label="Close" tone="calm" onPress={session.close} busy={session.saving} busyLabel="Saving…" />
 		</View>
 	);
 }
@@ -78,27 +78,22 @@ function Finished({ onDone }) {
  * at your own pace." — and Back returns to the previous step.
  */
 export default function GroundingScreen() {
+	return <ToolLoader slug="grounding-54321" player={Grounding} />;
+}
+
+function Grounding({ tool, demo }) {
 	const padding = useScreenPadding({ bottom: 40, bottomGap: 16 });
-	const router = useRouter();
-	const { isLoaded, isSignedIn } = useAuth();
 
 	const [stepIndex, setStepIndex] = useState(0);
 	// Indexes of the rows ticked on this step.
 	const [ticked, setTicked] = useState([]);
 	const [finished, setFinished] = useState(false);
 
-	if (!isLoaded) return null;
-	if (!isSignedIn) return <Redirect href="/login" />;
+	const session = useToolSession(tool.slug, demo, finished);
+	if (finished) return <Finished session={session} />;
 
-	function close() {
-		if (router.canGoBack()) router.back();
-		else router.replace('/tools');
-	}
-
-	if (finished) return <Finished onDone={close} />;
-
-	const step = GROUNDING_STEPS[stepIndex];
-	const total = GROUNDING_STEPS.length;
+	const step = tool.steps[stepIndex];
+	const total = tool.steps.length;
 	const isLast = stepIndex === total - 1;
 
 	function goTo(index) {
@@ -119,7 +114,7 @@ export default function GroundingScreen() {
 		<View className="flex-1 bg-canvas" style={padding}>
 			<View className="w-full px-5">
 				<View className="w-full flex-row items-center justify-between">
-					<TextButton label="Close" onPress={close} />
+					<TextButton label="Close" disabled={session.saving} onPress={session.close} />
 					<View className="flex-row items-center gap-4">
 						{stepIndex > 0 ? (
 							<TextButton
@@ -194,12 +189,12 @@ export default function GroundingScreen() {
 			</ScrollView>
 
 			<View className="w-full px-5">
-				<Button label={isLast ? 'Finish' : 'Next'} tone="calm" onPress={next} />
+				<Button label={session.error ? 'Close' : isLast ? 'Finish' : 'Next'} busy={session.saving} busyLabel="Saving…" tone="calm" onPress={session.error ? session.close : next} />
 
 				<View className="h-3" />
 
 				<Text className="w-full text-center font-inter text-footnote text-ink-muted">
-					No timer. Go at your own pace.
+					Go at your own pace. {session.status}
 				</Text>
 			</View>
 		</View>

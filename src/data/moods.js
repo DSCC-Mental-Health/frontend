@@ -7,19 +7,30 @@ import { api } from '@/lib/api';
  * (1 Rough, 2 Mixed, 3 Okay, 4 Good), and `loadMoods` replaces them with
  * whatever the server says, matched by name.
  */
-let idByName = { Rough: 1, Mixed: 2, Okay: 3, Good: 4 };
+const DEFAULT_IDS = { Rough: 1, Mixed: 2, Okay: 3, Good: 4 };
+let idByName = DEFAULT_IDS;
 let nameById = invert(idByName);
 let loaded = false;
+let generation = 0;
+
+export function resetMoods() {
+	generation++;
+	loaded = false;
+	idByName = DEFAULT_IDS;
+	nameById = invert(idByName);
+}
 
 function invert(map) {
 	return Object.fromEntries(Object.entries(map).map(([name, id]) => [id, name]));
 }
 
 /** Fetches the mood list once per session. Never throws: the defaults stay. */
-export async function loadMoods() {
+export async function loadMoods(signal) {
 	if (loaded) return;
+	const version = generation;
 	try {
-		const { moods } = await api('/api/moods');
+		const { moods } = await api('/api/moods', { signal });
+		if (version !== generation || signal?.aborted) return;
 		const next = {};
 		for (const m of moods ?? []) {
 			if (m.name in idByName) next[m.name] = m.id;

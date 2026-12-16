@@ -1,4 +1,4 @@
-import { api } from '@/lib/api';
+import { api, assertActive } from '@/lib/api';
 import { useSyncExternalStore } from 'react';
 import {
 	BMT_START,
@@ -9,6 +9,7 @@ import {
 	isSameDay,
 	startOfDay,
 	timeLabel,
+	weekday,
 } from './dates';
 import { get as getEntry } from './journal-store';
 import { loadMoods, moodId, moodName } from './moods';
@@ -57,9 +58,15 @@ const EMPTY = { mode: 'idle', checkins: [], loaded: false, error: null };
 
 let state = EMPTY;
 let inFlight = null;
+let scope = new AbortController();
 const listeners = new Set();
 // Local id of an optimistic check-in → promise of the saved one (or null).
 const saving = new Map();
+// A screen can still hold its original ID after the request has finished.
+const savedIds = new Map();
+// Keep temporary moods apart from server days. Joining should leave today's
+// server slot available, and leaving within this session can restore them.
+let temporaryCheckins = [];
 
 function set(patch) {
 	state = { ...state, ...patch };
@@ -80,48 +87,65 @@ function fromApi(c) {
 }
 
 /** Called by session.js when someone signs in or out. */
-export function reset(mode) {
+export function reset(mode, keepLocal = false) {
+	scope.abort();
+	scope = new AbortController();
 	inFlight = null;
 	saving.clear();
+	savedIds.clear();
+	if (!keepLocal) temporaryCheckins = [];
+	else if (state.mode === 'local') temporaryCheckins = state.checkins;
+	const checkins = mode === 'local' ? temporaryCheckins : [];
 	if (mode === 'demo') set({ ...EMPTY, mode, checkins: demoSeed(), loaded: true });
-	else if (mode === 'local') set({ ...EMPTY, mode, loaded: true });
-	else set({ ...EMPTY, mode });
+	else set({ ...EMPTY, mode, checkins, loaded: mode === 'local' });
 }
 
 /**
- * Loads the last 90 days from the backend (BMT is nine weeks, plus the week
- * before for Insights' comparison). Throws the `ApiError` so session.js can
+ * Loads at least the last 90 days, up to the API's 366-day limit.
+ * Throws the `ApiError` so session.js can
  * tell "not enrolled" from "offline"; keeps what was loaded before.
  */
 export function load() {
 	if (state.mode !== 'remote') return Promise.resolve();
 	if (inFlight) return inFlight;
 	const now = new Date();
-	const from = new Date(Math.min(BMT_START.getTime(), now.getTime() - 90 * DAY_MS));
+	const earliest = now.getTime() - 365 * DAY_MS;
+	const from = new Date(Math.max(earliest, Math.min(BMT_START?.getTime() ?? Infinity, now.getTime() - 90 * DAY_MS)));
+	const { signal } = scope;
+	const before = new Set(state.checkins);
 	inFlight = (async () => {
-		await loadMoods();
-		const data = await api(`/api/checkins?from=${dayKey(from)}&to=${dayKey(now)}`);
-		const pending = state.checkins.filter((c) => c.pending);
+		await loadMoods(signal);
+		assertActive(signal);
+		const data = await api(`/api/checkins?from=${dayKey(from)}&to=${dayKey(now)}`, { signal });
+		assertActive(signal);
+		// A refresh must not undo a save that finished while the GET was pending.
+		// For a day already on the server, display the server record once.
+		const days = new Map();
+		for (const c of state.checkins) {
+			if (c.pending || !before.has(c)) days.set(dayKey(c.createdAt), c);
+		}
+		for (const c of data.checkins.map(fromApi)) days.set(dayKey(c.createdAt), c);
 		set({
-			checkins: sortOldestFirst([...data.checkins.map(fromApi), ...pending]),
+			checkins: sortOldestFirst([...days.values()]),
 			loaded: true,
 			error: null,
 		});
 	})()
 		.catch((error) => {
-			if (!state.loaded) set({ error: error?.message ?? 'Something went wrong.' });
+			if (!signal.aborted) set({ error: error?.message ?? 'Something went wrong.' });
 			throw error;
 		})
 		.finally(() => {
-			inFlight = null;
+			if (!signal.aborted) inFlight = null;
 		});
 	return inFlight;
 }
 
 function replace(localId, saved) {
+	savedIds.set(localId, saved.id);
 	set({
 		checkins: sortOldestFirst([
-			...state.checkins.filter((c) => c.id !== localId && c.id !== saved.id),
+			...state.checkins.filter((c) => c.id !== localId && !isSameDay(c.createdAt, saved.createdAt)),
 			saved,
 		]),
 	});
@@ -136,6 +160,7 @@ let counter = 0;
  * `whenSaved(id)` gives the saved one.
  */
 export function add(mood) {
+	if (state.mode === 'idle') return null;
 	const existing = latestToday(state.checkins);
 	if (existing) return existing;
 
@@ -144,21 +169,26 @@ export function add(mood) {
 		mood,
 		createdAt: new Date(),
 		pending: state.mode === 'remote',
+		local: state.mode !== 'remote',
 	};
 	set({ checkins: [...state.checkins, created], error: null });
 	if (state.mode !== 'remote') return created;
 
+	const { signal } = scope;
 	const promise = (async () => {
 		try {
-			const data = await api('/api/checkins', { method: 'POST', body: { moodId: moodId(mood) } });
+			const data = await api('/api/checkins', { method: 'POST', body: { moodId: moodId(mood) }, signal });
+			assertActive(signal);
 			const saved = fromApi(data.checkin);
 			replace(created.id, saved);
 			return saved;
 		} catch (error) {
+			if (signal.aborted) return null;
 			if (error?.code === 'ALREADY_CHECKED_IN') {
 				// Checked in already (another phone, or a tap that got there first).
 				try {
-					const data = await api('/api/checkins/today');
+					const data = await api('/api/checkins/today', { signal });
+					assertActive(signal);
 					if (data.checkin) {
 						const saved = fromApi(data.checkin);
 						replace(created.id, saved);
@@ -168,13 +198,14 @@ export function add(mood) {
 					// Fall through to the error below.
 				}
 			}
+			if (signal.aborted) return null;
 			set({
 				checkins: state.checkins.filter((c) => c.id !== created.id),
 				error: error?.message ?? "Couldn't save your check-in. Try again.",
 			});
 			return null;
 		} finally {
-			saving.delete(created.id);
+			if (!signal.aborted) saving.delete(created.id);
 		}
 	})();
 	saving.set(created.id, promise);
@@ -186,13 +217,15 @@ export function add(mood) {
  * server, null if saving failed or it's only kept on this phone.
  */
 export async function whenSaved(id) {
-	if (saving.has(id)) return saving.get(id);
-	const found = state.checkins.find((c) => c.id === id);
-	return found && !found.pending ? found : null;
+	const { signal } = scope;
+	const found = saving.has(id) ? await saving.get(id) : get(id);
+	assertActive(signal);
+	return found && !found.pending && !found.local && state.mode === 'remote' ? found : null;
 }
 
 export function get(id) {
-	return state.checkins.find((c) => c.id === id);
+	const resolved = savedIds.get(id) ?? id;
+	return state.checkins.find((c) => c.id === resolved);
 }
 
 /** Where check-ins are kept now: 'idle' | 'remote' | 'local' | 'demo'. */
@@ -233,16 +266,15 @@ export function onDay(list, date) {
  */
 export function weekOf(list, now = new Date()) {
 	const today = startOfDay(now);
-	const monday = new Date(today);
-	monday.setDate(today.getDate() - ((today.getDay() + 6) % 7));
+	const monday = mondayOf(today);
 
 	return Array.from({ length: 7 }, (_, i) => {
-		const date = new Date(monday);
-		date.setDate(monday.getDate() + i);
+		const date = new Date(monday.getTime() + i * DAY_MS);
+		const name = WEEKDAY_NAMES[weekday(date)];
 		return {
 			date,
-			letter: WEEKDAY_NAMES[date.getDay()][0],
-			name: WEEKDAY_NAMES[date.getDay()],
+			letter: name[0],
+			name,
 			isToday: date.getTime() === today.getTime(),
 			isFuture: date > today,
 			checkins: onDay(list, date),
@@ -259,8 +291,7 @@ const STEADY = ['Okay', 'Good'];
 
 function mondayOf(date) {
 	const d = startOfDay(date);
-	d.setDate(d.getDate() - ((d.getDay() + 6) % 7));
-	return d;
+	return new Date(d.getTime() - ((weekday(d) + 6) % 7) * DAY_MS);
 }
 
 /**
@@ -285,11 +316,10 @@ function countDays(list) {
 
 /** `range` is 'week' (Monday to now) or 'bmt' (since BMT_START). */
 export function summarize(list, range, now = new Date()) {
-	if (range === 'bmt') return countDays(list.filter((c) => c.createdAt >= BMT_START));
+	if (range === 'bmt') return countDays(BMT_START ? list.filter((c) => c.createdAt >= BMT_START) : []);
 
 	const monday = mondayOf(now);
-	const lastMonday = new Date(monday);
-	lastMonday.setDate(monday.getDate() - 7);
+	const lastMonday = new Date(monday.getTime() - 7 * DAY_MS);
 
 	return {
 		...countDays(list.filter((c) => c.createdAt >= monday)),

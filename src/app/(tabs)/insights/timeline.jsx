@@ -3,28 +3,24 @@ import Eyebrow from '@/components/ui/Eyebrow';
 import TextButton from '@/components/ui/TextButton';
 import useScreenPadding from '@/components/ui/useScreenPadding';
 import { GUTTER } from '@/constants/layout';
-import { BMT_WEEKS, bmtDay, bmtWeek } from '@/data/dates';
+import ResourceState from '@/components/ResourceState';
+import { useEvents } from '@/data/event-store';
+import { useProfile } from '@/data/profile-store';
 import { useJournal } from '@/data/journal-store';
 import {
-	MILESTONES,
 	expectationOf,
-	isOver,
 	milestoneMood,
 	milestoneWeek,
 	reflectionFor,
 	relativeLabel,
+	trainingProgress,
 } from '@/data/milestones';
 import { useRouter } from 'expo-router';
 import { ScrollView, Text, View } from 'react-native';
 
-/**
- * What a stop's card says: a saved reflection's result, a sample note for past
- * milestones nobody reflected on, or how far away it is.
- */
 function noteFor(entries, milestone, now) {
 	const saved = reflectionFor(entries, milestone.id);
 	if (saved) return `${expectationOf(saved.answers.expectation)?.result ?? 'Reflected on'}.`;
-	if (isOver(milestone, now) && milestone.sampleNote) return milestone.sampleNote;
 	return relativeLabel(milestone, now);
 }
 
@@ -35,11 +31,12 @@ function noteFor(entries, milestone, now) {
 function Milestone({ milestone, mood, note, isLast }) {
 	const upcoming = mood === null;
 	const week = milestoneWeek(milestone);
+	const when = [week && `Week ${week}`, milestone.scheduledDate].filter(Boolean).join(' · ');
 
 	return (
 		<View
 			accessible
-			accessibilityLabel={`Week ${week}, ${milestone.title}${
+			accessibilityLabel={`${when} ${milestone.title}${
 				upcoming ? '' : `, ${mood}`
 			}. ${note}`}
 			className="w-full flex-row gap-3"
@@ -61,7 +58,7 @@ function Milestone({ milestone, mood, note, isLast }) {
 					}`}
 				>
 					<View className="w-full flex-row items-center justify-between">
-						<Eyebrow>WEEK {week}</Eyebrow>
+						<Eyebrow>{when || 'Date pending'}</Eyebrow>
 						{upcoming ? null : (
 							// Ink, not the mood colour: amber text was 1.9:1 on white.
 							<View className="flex-row items-center gap-1">
@@ -93,7 +90,10 @@ export default function TimelineScreen() {
 
 	const entries = useJournal();
 	const now = new Date();
-	const week = bmtWeek(now);
+	const { profile } = useProfile();
+	const progress = trainingProgress(profile?.company, now);
+	const schedule = useEvents();
+	const events = schedule.data ?? [];
 
 	function back() {
 		if (router.canGoBack()) router.back();
@@ -126,44 +126,45 @@ export default function TimelineScreen() {
 
 			<View className="h-2" />
 
-			<Text className="w-full font-inter text-subhead text-ink-muted">
-				Week {week} of {BMT_WEEKS} · {bmtDay(now)} days in
-			</Text>
-
-			<View className="h-4" />
-
-			<View
-				accessibilityRole="progressbar"
-				accessibilityLabel="BMT progress"
-				accessibilityValue={{ min: 0, max: BMT_WEEKS, now: week }}
-				className="h-2 w-full overflow-hidden rounded-full bg-hairline"
-			>
-				<View
-					className="h-2 rounded-full bg-accent"
-					style={{ width: `${Math.min(week / BMT_WEEKS, 1) * 100}%` }}
-				/>
-			</View>
-
+			{progress ? (
+				<View className="gap-3">
+					<Text className="w-full font-inter text-subhead text-ink-muted">{progress.label}</Text>
+					<View
+						accessibilityRole="progressbar"
+						accessibilityLabel="BMT progress"
+						accessibilityValue={{ min: 0, max: progress.days, now: progress.elapsed }}
+						className="h-2 w-full overflow-hidden rounded-full bg-hairline"
+					>
+						<View className="h-2 rounded-full bg-accent"
+							style={{ width: `${(progress.elapsed / progress.days) * 100}%` }} />
+					</View>
+				</View>
+			) : null}
 			<View className="h-5" />
+			{!events.length ? (
+				<ResourceState resource={schedule} label="your BMT schedule"
+					empty={schedule.demo ? 'The demo has no company schedule.' : 'No milestones have been scheduled.'} />
+			) : null}
 
 			<View className="w-full">
-				{MILESTONES.map((milestone, i) => (
+				{events.map((milestone, i) => (
 					<Milestone
 						key={milestone.id}
 						milestone={milestone}
-						mood={milestoneMood(entries, milestone, now)}
+						mood={milestoneMood(entries, milestone)}
 						note={noteFor(entries, milestone, now)}
-						isLast={i === MILESTONES.length - 1}
+						isLast={i === events.length - 1}
 					/>
 				))}
 			</View>
 
 			<View className="h-2" />
 
-			<Text className="w-full font-inter text-caption text-ink-muted">
-				Milestone dates come from the schedule you entered at setup. Nothing here is
-				shared with your unit.
-			</Text>
+			{events.length ? (
+				<Text className="w-full font-inter text-caption text-ink-muted">
+					Your company sets these dates.
+				</Text>
+			) : null}
 		</ScrollView>
 	);
 }

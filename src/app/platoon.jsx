@@ -5,26 +5,27 @@ import ListRow from '@/components/ui/ListRow';
 import useScreenPadding from '@/components/ui/useScreenPadding';
 import { GUTTER } from '@/constants/layout';
 import { leavePlatoon, platoonName, refreshPlatoon, usePlatoon } from '@/data/platoon-store';
+import { useProfile } from '@/data/profile-store';
 import { useAuth } from '@clerk/expo';
 import { Redirect, useRouter } from 'expo-router';
-import { useRef, useState } from 'react';
+import { useState } from 'react';
 import { ScrollView, Text, View } from 'react-native';
 
 function shortDate(date) {
 	return date.toLocaleDateString('en-SG', { day: 'numeric', month: 'short' });
 }
 
-/** "Linked 6 Oct · unlinks at POP (25 Dec)", with whichever dates are known. */
+/** "Linked 6 Oct · linked through POP (25 Dec)", with whichever dates are known. */
 function datesLine(link) {
 	return [
 		link.linkedAt ? `Linked ${shortDate(link.linkedAt)}` : null,
-		link.endsOn ? `unlinks at POP (${shortDate(link.endsOn)})` : 'unlinks at POP',
+		link.endsOn ? `linked through POP (${shortDate(link.endsOn)})` : 'linked through POP',
 	]
 		.filter(Boolean)
 		.join(' · ');
 }
 
-/** Not in Figma: leaving changes what commanders' totals include, so it's confirmed. */
+/** Not in Figma: leaving changes access to stored entries. */
 function LeaveSheet({ visible, busy, error, onLeave, onCancel }) {
 	return (
 		<Sheet visible={visible} onClose={onCancel} dismissable={!busy}>
@@ -33,8 +34,7 @@ function LeaveSheet({ visible, busy, error, onLeave, onCancel }) {
 			</Text>
 			<View className="h-3" />
 			<Text className="w-full font-inter text-callout text-ink-muted">
-				Your check-ins stop counting toward its totals. Nothing you&rsquo;ve written is deleted,
-				and you can join again with the code.
+				Your saved entries stay private. You need to join again to access them in the journal.
 			</Text>
 			{error ? (
 				<>
@@ -78,16 +78,17 @@ export default function PlatoonScreen() {
 	const padding = useScreenPadding({ bottom: 20, bottomGap: 8 });
 	const router = useRouter();
 	const { isLoaded, isSignedIn } = useAuth();
+	const { profile } = useProfile();
 	const { link, loaded, error } = usePlatoon();
 	const [confirming, setConfirming] = useState(false);
 	const [leaveBusy, setLeaveBusy] = useState(false);
 	const [leaveError, setLeaveError] = useState(null);
 	// Leaving empties the store while this screen is still animating away;
 	// without this it would redirect to Q4 on the way out.
-	const leaving = useRef(false);
 
 	if (!isLoaded) return null;
 	if (!isSignedIn) return <Redirect href="/login" />;
+	if (profile?.isDemo || profile?.role === 'commander') return <Redirect href="/settings" />;
 
 	// The backend hasn't answered yet, or couldn't be reached.
 	if (!loaded) {
@@ -109,17 +110,15 @@ export default function PlatoonScreen() {
 		);
 	}
 
-	if (!link) return leaving.current ? null : <Redirect href="/join?from=settings" />;
+	if (!link) return leaveBusy ? null : <Redirect href="/join?from=settings" />;
 
 	async function handleLeave() {
 		setLeaveBusy(true);
 		setLeaveError(null);
-		leaving.current = true;
 		try {
 			await leavePlatoon();
 		} catch (failure) {
 			// Stay on the sheet with the button live so they can retry.
-			leaving.current = false;
 			setLeaveError(failure?.message ?? "Couldn't leave. Check your connection and try again.");
 			setLeaveBusy(false);
 			return;
@@ -165,8 +164,7 @@ export default function PlatoonScreen() {
 				<View className="w-full gap-1 overflow-hidden rounded-md bg-surface-muted px-4 py-4">
 					<Text className="w-full font-inter-semibold text-subhead text-ink">What this adds</Text>
 					<Text className="w-full font-inter text-subhead text-ink">
-						Your check-ins count toward your platoon&rsquo;s and section&rsquo;s totals. Your
-						commander can&rsquo;t see that you&rsquo;re one of them.
+						Your company sets your training schedule. Group wellbeing reports are currently off.
 					</Text>
 				</View>
 
@@ -180,7 +178,7 @@ export default function PlatoonScreen() {
 					<ListRow
 						label="Leave platoon"
 						tone="accent"
-						detail="Stop counting toward platoon totals. Nothing you’ve written is deleted."
+						detail="Your saved entries stay in your account."
 						onPress={() => {
 							setLeaveError(null);
 							setConfirming(true);

@@ -3,7 +3,10 @@ import SectionHeading from '@/components/ui/SectionHeading';
 import TextButton from '@/components/ui/TextButton';
 import useScreenPadding from '@/components/ui/useScreenPadding';
 import { GUTTER } from '@/constants/layout';
-import { summarize, useCheckins } from '@/data/checkin-store';
+import { summarize, useCheckins, useCheckinStatus } from '@/data/checkin-store';
+import { useEventPatterns } from '@/data/insights-store';
+import { refreshProfile, useProfile } from '@/data/profile-store';
+import { refreshData } from '@/data/session';
 import { useAiSummaries } from '@/lib/ai-summaries';
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
@@ -83,7 +86,12 @@ function RangeToggle({ value, onChange }) {
 /** Real counts from the check-in store for the chosen range. */
 function Stats({ range, stacked }) {
 	const checkins = useCheckins();
-	const counts = summarize(checkins, range);
+	const { loaded, error, mode } = useCheckinStatus();
+	if (error) return <Notice text={error} action="Try again" onPress={refreshData} />;
+	if (!loaded) return <Notice text="Loading check-ins…" />;
+	const counted = checkins.filter((c) => !c.pending && (mode !== 'remote' || !c.local));
+	const counts = summarize(counted, range);
+	if (counts.checkins === 0) return <Notice text="No check-ins to count for this period yet." />;
 	const week = range === 'week';
 
 	const stats = [
@@ -99,7 +107,7 @@ function Stats({ range, stacked }) {
 		},
 		{
 			value: counts.checkins,
-			label: week ? 'check-ins\nthis week' : 'check-ins\nall time',
+			label: week ? 'check-ins\nthis week' : 'check-ins\nso far',
 			tone: 'text-ink',
 		},
 	];
@@ -121,6 +129,17 @@ function Stats({ range, stacked }) {
 					</Text>
 				</View>
 			))}
+		</View>
+	);
+}
+
+function Notice({ text, action, onPress }) {
+	return (
+		<View className="w-full gap-2 rounded-lg border border-hairline bg-white p-4">
+			<Text accessibilityLiveRegion="polite" className="font-inter text-subhead text-ink-muted">{text}</Text>
+			{action ? (
+				<TextButton label={action} variant="linkStrong" onPress={onPress} className="self-start" />
+			) : null}
 		</View>
 	);
 }
@@ -239,91 +258,142 @@ function Driver({ label, effect, strength }) {
 	);
 }
 
+function Average({ label, group }) {
+	return (
+		<View className="flex-1 gap-1">
+			<Text className="font-inter-medium text-caption text-ink-muted">{label}</Text>
+			<Text className="font-inter-semibold text-subhead text-ink">
+				{group.n ? group.avg.toFixed(1) : '—'}
+			</Text>
+			<Text className="font-inter text-caption text-ink-muted">
+				{group.n} {group.n === 1 ? 'entry' : 'entries'}
+			</Text>
+		</View>
+	);
+}
+
+function Patterns({ profile }) {
+	const { items, error, retry } = useEventPatterns(profile);
+	if (error) return <Notice text={error} action="Try again" onPress={retry} />;
+	if (!items) return <Notice text="Loading event patterns…" />;
+	if (!items.length) return <Notice text="There are no event patterns to show yet." />;
+	return (
+		<>
+			<Text className="font-inter text-footnote text-ink-muted">
+				Your average mood from 1 (Rough) to 4 (Good) in the three days before each
+				event, on the day and in the three days after. A dash means no check-in.
+			</Text>
+			{items.map((item) => (
+				<View key={item.highkeyId} className="w-full gap-3 rounded-lg border border-hairline bg-white p-4">
+					<Text className="font-inter-semibold text-callout text-ink">
+						{item.name}{item.scheduledDate ? ` · ${item.scheduledDate}` : ''}
+					</Text>
+					<View className="flex-row gap-2">
+						<Average label="Before" group={item.before} />
+						<Average label="During" group={item.during} />
+						<Average label="After" group={item.after} />
+					</View>
+				</View>
+			))}
+		</>
+	);
+}
+
+
+/** "Mood around BMT events" and the timeline link. Counts only, no AI. */
+function EventInsights({ profile }) {
+	const router = useRouter();
+	if (profile.role === 'unassigned') {
+		return (
+			<Notice
+				text="Join a company to save future check-ins and see event patterns."
+				action="Join your platoon"
+				onPress={() => router.push('/join?from=settings')}
+			/>
+		);
+	}
+	if (profile.role !== 'recruit') return null;
+
+	return (
+		<>
+			<SectionHeading title="Mood around BMT events" />
+			<Patterns profile={profile} />
+			<SectionHeading
+				title="Your BMT timeline"
+				action="Open"
+				onAction={() => router.push('/insights/timeline')}
+			/>
+		</>
+	);
+}
+
 /** Insights — "R2 Insights" (node 175:2). */
 export default function InsightsScreen() {
 	const padding = useScreenPadding();
 	const router = useRouter();
 	const { fontScale } = useWindowDimensions();
 	const ai = useAiSummaries();
+	const { profile, error } = useProfile();
+	const { mode } = useCheckinStatus();
 	const [range, setRange] = useState('week');
-
+	const hasStart = Boolean(profile?.company?.startDate);
 	return (
 		<ScrollView
 			className="flex-1 bg-canvas"
 			showsVerticalScrollIndicator={false}
-			contentContainerStyle={{
-				...padding,
-				paddingHorizontal: GUTTER,
-				paddingBottom: 24,
-			}}
+			contentContainerStyle={{ ...padding, paddingHorizontal: GUTTER, paddingBottom: 24, gap: 16 }}
 		>
 			<Text accessibilityRole="header" className="font-inter-bold text-large-title text-ink">
 				Insights
 			</Text>
-
-			<View className="h-3" />
-
-			<RangeToggle value={range} onChange={setRange} />
-
-			<View className="h-4" />
+			{mode === 'demo' ? <Notice text="Demo counts include sample check-ins." /> : null}
+			{hasStart ? <RangeToggle value={range} onChange={setRange} /> : null}
 
 			<SummaryCard {...ai} onSettings={() => router.push('/settings')} />
 
-			<View className="h-4" />
+			{mode === 'remote' ? (
+				<Text className="font-inter text-footnote text-ink-muted">
+					Counts include saved check-ins only.
+				</Text>
+			) : null}
+			<Stats range={hasStart ? range : 'week'} stacked={fontScale >= LARGE_TEXT} />
 
-			<Stats range={range} stacked={fontScale >= LARGE_TEXT} />
-
-			<View className="h-5" />
-
-			<SectionHeading title="What moves your days" />
-
-			<View className="h-2" />
-
-			<View className="w-full gap-3 overflow-hidden rounded-lg border border-hairline bg-white px-4 py-4">
-				{EXAMPLE_DRIVERS.map((driver) => (
-					<Driver key={driver.label} {...driver} />
-				))}
+			<View className="w-full gap-2">
+				<SectionHeading title="What moves your days" />
+				<View className="w-full gap-3 overflow-hidden rounded-lg border border-hairline bg-white px-4 py-4">
+					{EXAMPLE_DRIVERS.map((driver) => (
+						<Driver key={driver.label} {...driver} />
+					))}
+				</View>
+				<Text className="w-full font-inter text-caption text-ink-muted">
+					Examples. Yours appear after a few weeks of check-ins, and show associations in
+					your own logs — not proof of cause.
+				</Text>
 			</View>
-
-			<View className="h-2" />
-
-			<Text className="w-full font-inter text-caption text-ink-muted">
-				Examples. Yours appear after a few weeks of check-ins, and show associations in
-				your own logs — not proof of cause.
-			</Text>
 
 			{/* Patterns come from what people write, so they need the AI consent too. */}
 			{ai.enabled ? (
-				<>
-					<View className="h-5" />
-
+				<View className="w-full gap-2">
 					<SectionHeading title="Patterns noticed" />
-
-					<View className="h-2" />
-
-					<View className="w-full gap-2">
-						{EXAMPLE_PATTERNS.map((pattern) => (
-							<View
-								key={pattern.label}
-								className="w-full gap-2 overflow-hidden rounded-lg border border-hairline bg-white px-4 py-4"
-							>
-								<Eyebrow>EXAMPLE · {pattern.label}</Eyebrow>
-								<Text className="w-full font-inter-medium text-callout text-ink">
-									{pattern.text}
-								</Text>
-							</View>
-						))}
-					</View>
-				</>
+					{EXAMPLE_PATTERNS.map((pattern) => (
+						<View
+							key={pattern.label}
+							className="w-full gap-2 overflow-hidden rounded-lg border border-hairline bg-white px-4 py-4"
+						>
+							<Eyebrow>EXAMPLE · {pattern.label}</Eyebrow>
+							<Text className="w-full font-inter-medium text-callout text-ink">
+								{pattern.text}
+							</Text>
+						</View>
+					))}
+				</View>
 			) : null}
 
-			<View className="h-4" />
-
-			<SectionHeading
-				title="Your BMT timeline"
-				action="Open"
-				onAction={() => router.push('/insights/timeline')}
-			/>
+			{profile ? (
+				<EventInsights key={`${profile.id}-${profile.company?.id}`} profile={profile} />
+			) : (
+				<Notice text={error || 'Loading preferences…'} action={error && 'Try again'} onPress={refreshProfile} />
+			)}
 		</ScrollView>
 	);
 }

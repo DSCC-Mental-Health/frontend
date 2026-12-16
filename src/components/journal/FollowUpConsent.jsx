@@ -23,7 +23,7 @@ export default function FollowUpConsent({ value, onChange, disabled = false }) {
 				/>
 			</View>
 			<Text className="w-full font-inter text-footnote text-ink-muted">
-				After you save, this entry is sent to an AI model (Claude) to write one
+				If you turn this on, Claude receives this entry after you save and writes one
 				question about it. You can skip it. Your unit never sees either.
 			</Text>
 		</View>

@@ -1,69 +1,63 @@
-import { BMT_START, DAY_MS, WEEKDAY_NAMES, bmtDay, isSameDay, startOfDay } from './dates';
+import { DAY_MS, WEEKDAY_NAMES, bmtDay, isSameDay, parseDay, startOfDay, weekday } from './dates';
 
-/**
- * The BMT milestone schedule — the one list Home's strip, the timeline and the
- * milestone reflections (U1–U5) all read.
- *
- * TODO: placeholder schedule. `day` is the BMT day it starts, placed so Live
- * firing is today and Field camp starts tomorrow (matching the dashboard's
- * "Day 23"); `days` is how long it runs (default 1). Real dates should come
- * from the schedule entered at setup. `sampleMood` / `sampleNote` stand in for
- * past milestones nobody has reflected on yet.
- */
-export const MILESTONES = [
-	{
-		id: 'confinement',
-		title: 'Confinement',
-		day: 1,
-		sampleMood: 'Mixed',
-		sampleNote: '5 entries. Mostly about missing home.',
-	},
-	{
-		id: 'march-4km',
-		title: 'First 4 km route march',
-		day: 10,
-		sampleMood: 'Rough',
-		sampleNote: 'Two rough days either side of it.',
-	},
-	{
-		id: 'soc',
-		title: 'SOC',
-		day: 17,
-		sampleMood: 'Mixed',
-		sampleNote: 'Tense before, okay after.',
-	},
-	{ id: 'live-firing', title: 'Live firing', day: 23 },
-	{ id: 'field-camp', title: 'Field camp', day: 24, days: 5 },
-	{ id: 'march-16km', title: '16 km march', day: 45 },
-];
+// Keep the company's dates verbatim. An event can have just a week number,
+// or no date at all. Neither is enough to trigger a journal prompt.
+export function scheduleFromApi(data, companyId) {
+	if (!data || data.companyId !== companyId || !Array.isArray(data.events)) {
+		throw new Error('Couldn’t confirm your company schedule. Try again.');
+	}
+	return data.events.map((event) => {
+		const date = parseDay(event.scheduledDate);
+		if (!Number.isSafeInteger(event.highkeyId) || typeof event.name !== 'string'
+			|| !event.name.trim() || (event.scheduledDate != null && !date)) {
+			throw new Error('Couldn’t read a scheduled event. Try again.');
+		}
+		const day = date && bmtDay(date);
+		return {
+			id: `${companyId}-${event.highkeyId}`,
+			highkeyId: event.highkeyId,
+			title: event.name,
+			day,
+			scheduledDate: event.scheduledDate,
+			week: event.weekNumber ?? (day ? Math.ceil(day / 7) : null),
+		};
+	});
+}
 
-export function getMilestone(id) {
-	return MILESTONES.find((m) => m.id === id);
+export function getMilestone(id, events = []) {
+	return events.find((m) => m.id === id);
 }
 
 export function milestoneDate(milestone) {
-	const d = new Date(BMT_START);
-	d.setDate(d.getDate() + milestone.day - 1);
-	return d;
+	return parseDay(milestone.scheduledDate);
 }
 
 export function milestoneWeek(milestone) {
-	return Math.ceil(milestone.day / 7);
+	return milestone.week;
 }
 
-/** BMT day of the milestone's last day. */
-export function lastDay(milestone) {
-	return milestone.day + (milestone.days ?? 1) - 1;
+export function trainingProgress(company, now = new Date()) {
+	const start = parseDay(company?.startDate);
+	const end = parseDay(company?.endDate);
+	if (!start || !end || end < start) return null;
+	const days = 1 + Math.round((end - start) / DAY_MS);
+	const day = 1 + Math.round((startOfDay(now) - start) / DAY_MS);
+	const week = Math.ceil(day / 7);
+	const weeks = Math.ceil(days / 7);
+	const label = day < 1 ? `BMT starts ${company.startDate}`
+		: day > days ? `BMT ended ${company.endDate}`
+			: `Day ${day} · Week ${week} of ${weeks}`;
+	return { label, days, elapsed: Math.min(days, Math.max(day, 0)) };
 }
 
-/** Days from today to the milestone's start: 0 today, 1 tomorrow, -1 yesterday. */
 export function daysUntil(milestone, now = new Date()) {
-	return milestone.day - bmtDay(now);
+	const date = milestoneDate(milestone);
+	return date ? Math.round((date - startOfDay(now)) / DAY_MS) : null;
 }
 
-/** Days since the milestone's last day: 0 it ends today, 1 it ended yesterday. */
 export function daysSinceEnd(milestone, now = new Date()) {
-	return bmtDay(now) - lastDay(milestone);
+	const n = daysUntil(milestone, now);
+	return n === null ? null : 1 - (milestone.days ?? 1) - n;
 }
 
 export function isOver(milestone, now = new Date()) {
@@ -79,6 +73,7 @@ export function inSentence(title) {
 /** "Today", "Tomorrow", "In 6 days", "Day 2 of 5", "Yesterday", "3 days ago". */
 export function relativeLabel(milestone, now = new Date()) {
 	const n = daysUntil(milestone, now);
+	if (n === null) return 'Date to be confirmed';
 	const length = milestone.days ?? 1;
 	if (length > 1 && n <= 0 && !isOver(milestone, now)) return `Day ${1 - n} of ${length}`;
 	if (n === 0) return 'Today';
@@ -142,11 +137,8 @@ export function expectationFor(entries, milestoneId) {
 	return entries.find((e) => e.kind === 'expectation' && e.milestoneId === milestoneId);
 }
 
-/** The mood a milestone shows on Home and the timeline: saved, else sample, else none. */
-export function milestoneMood(entries, milestone, now = new Date()) {
-	const saved = reflectionFor(entries, milestone.id);
-	if (saved) return saved.mood;
-	return isOver(milestone, now) ? (milestone.sampleMood ?? null) : null;
+export function milestoneMood(entries, milestone) {
+	return reflectionFor(entries, milestone.id)?.mood ?? null;
 }
 
 /**
@@ -177,7 +169,7 @@ export function expectationQuote(entries, milestoneId, now = new Date()) {
 	if (!saved?.answers?.feeling) return null;
 	const when = isSameDay(saved.createdAt, now)
 		? 'earlier today'
-		: `on ${WEEKDAY_NAMES[saved.createdAt.getDay()]}`;
+		: `on ${WEEKDAY_NAMES[weekday(saved.createdAt)]}`;
 	return `You said you were ${saved.answers.feeling.toLowerCase()} about this ${when}.`;
 }
 
@@ -191,6 +183,10 @@ export function ordinal(n) {
 
 /** "Not tonight" / "Not now" — remembered per milestone per day, in memory. */
 const dismissed = new Set();
+
+export function resetDismissals() {
+	dismissed.clear();
+}
 
 function dismissKey(kind, milestoneId, now) {
 	return `${kind}:${milestoneId}:${startOfDay(now).getTime() / DAY_MS}`;
@@ -206,10 +202,10 @@ export function dismissPrompt(kind, milestoneId, now = new Date()) {
  * one after tomorrow"), today's before yesterday's; otherwise an expectation is
  * offered the day before one starts.
  */
-export function duePrompt(entries, now = new Date()) {
-	const reflect = MILESTONES.filter(
+export function duePrompt(entries, now = new Date(), events = []) {
+	const reflect = events.filter(
 		(m) =>
-			[0, 1].includes(daysSinceEnd(m, now)) &&
+			m.week != null && [0, 1].includes(daysSinceEnd(m, now)) &&
 			!reflectionFor(entries, m.id) &&
 			!dismissed.has(dismissKey('reflect', m.id, now)),
 	).sort((a, b) => daysSinceEnd(a, now) - daysSinceEnd(b, now));
@@ -217,7 +213,7 @@ export function duePrompt(entries, now = new Date()) {
 		const m = reflect[0];
 		return { kind: 'reflect', milestone: m, lastChance: daysSinceEnd(m, now) === 1 };
 	}
-	for (const m of MILESTONES) {
+	for (const m of events) {
 		if (
 			daysUntil(m, now) === 1 &&
 			!expectationFor(entries, m.id) &&

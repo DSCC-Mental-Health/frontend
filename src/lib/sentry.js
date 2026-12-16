@@ -38,10 +38,12 @@ export function scrubBreadcrumb(breadcrumb) {
 
 export function scrubEvent(event) {
 	delete event.user;
+	delete event.extra;
 	if (event.request) {
 		event.request.url = withoutQuery(event.request.url);
 		delete event.request.query_string;
 		delete event.request.cookies;
+		delete event.request.headers;
 		delete event.request.data;
 	}
 	return event;

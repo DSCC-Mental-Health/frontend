@@ -7,20 +7,13 @@ import { CALM } from '@/constants/colors';
 import { isDemoUser } from '@/constants/demo';
 import { GUTTER } from '@/constants/layout';
 import { shortPlatoonName, usePlatoon } from '@/data/platoon-store';
+import { deleteAccount, refreshProfile, useProfile } from '@/data/profile-store';
 import { useAiSummaries } from '@/lib/ai-summaries';
-import { api } from '@/lib/api';
 import { cancelDailyReminder } from '@/lib/reminders';
 import { useAuth, useUser } from '@clerk/expo';
 import { Redirect, useRouter } from 'expo-router';
 import { useState } from 'react';
 import { ScrollView, Switch, Text, View } from 'react-native';
-
-/**
- * Horizontal gutter for both the header and the scrolling body (nodes 274:3 and
- * 274:7 are both px-20). The ScrollView has to set its padding via
- * contentContainerStyle, so the header matches it from the same constant rather
- * than a parallel `px-5` class that could drift.
- */
 
 /**
  * The AI summaries consent from Insights. Off until they say yes; never
@@ -47,6 +40,11 @@ function AiSummariesRow() {
 				When on, your check-ins and journal entries are sent to an AI model
 				(Claude) to write a short summary on Insights. Your unit never sees it.
 			</Text>
+			{saving ? (
+				<Text accessibilityLiveRegion="polite" className="w-full font-inter text-footnote text-ink-muted">
+					Saving…
+				</Text>
+			) : null}
 			{error ? (
 				<Text
 					accessibilityRole="alert"
@@ -74,7 +72,7 @@ function Section({ title, children }) {
  * X2 Log out confirm (node 274:44) — a bottom sheet over a scrim. It belongs to
  * this screen rather than a route of its own.
  */
-function LogOutSheet({ visible, busy, onConfirm, onCancel }) {
+function LogOutSheet({ visible, busy, error, onConfirm, onCancel }) {
 	return (
 		<Sheet visible={visible} onClose={onCancel} dismissable={!busy}>
 			<Text className="font-inter-bold text-title-sm text-ink">
@@ -84,7 +82,7 @@ function LogOutSheet({ visible, busy, onConfirm, onCancel }) {
 			<View className="h-3" />
 
 			<Text className="w-full font-inter text-callout text-ink-muted">
-				You&rsquo;ll need to log in again to see your check-ins and journal.
+				You&rsquo;ll need to log in again to see entries saved to your account.
 			</Text>
 
 			<View className="h-5" />
@@ -100,6 +98,12 @@ function LogOutSheet({ visible, busy, onConfirm, onCancel }) {
 			</View>
 
 			<View className="h-5" />
+
+			{error ? (
+				<Text accessibilityRole="alert" className="font-inter-semibold text-footnote text-danger">
+					{error}
+				</Text>
+			) : null}
 
 			<Button
 				label="Log out"
@@ -143,10 +147,10 @@ function DeleteAccountSheet({ visible, busy, error, onConfirm, onCancel }) {
 
 			<View className="w-full gap-1 overflow-hidden rounded-lg border-2 border-danger bg-danger-surface px-4 py-4">
 				<Text className="font-inter-semibold text-subhead text-ink">
-					Your unit isn&rsquo;t told
+					Your saved entries will be gone
 				</Text>
 				<Text className="w-full font-inter text-footnote text-ink-muted">
-					Nobody is notified. If you join Steady again later, you start fresh.
+					If you join Steady again later, you start fresh.
 				</Text>
 			</View>
 
@@ -193,15 +197,30 @@ function deleteErrorMessage(error) {
 	return error?.message ?? "Couldn't delete your account. Check your connection and try again.";
 }
 
+function PlatoonSection() {
+	const router = useRouter();
+	const { link, loaded, error } = usePlatoon();
+	return (
+		<Section title="PLATOON">
+			<ListRow
+				label="Your platoon"
+				value={loaded ? (link ? shortPlatoonName(link) : 'Not joined') : error ? 'Try again' : 'Loading…'}
+				onPress={() => router.push(loaded && !link ? '/join?from=settings' : '/platoon')}
+			/>
+		</Section>
+	);
+}
+
 export default function SettingsScreen() {
 	const padding = useScreenPadding({ bottom: 20, bottomGap: 8 });
 	const router = useRouter();
 	const { isLoaded: authLoaded, isSignedIn, signOut } = useAuth();
 	const { isLoaded: userLoaded, user } = useUser();
 
-	const { link: platoon, loaded: platoonLoaded } = usePlatoon();
+	const { profile, error } = useProfile();
 	const [confirming, setConfirming] = useState(false);
 	const [busy, setBusy] = useState(false);
+	const [logoutError, setLogoutError] = useState(null);
 	const [deleting, setDeleting] = useState(false);
 	const [deleteBusy, setDeleteBusy] = useState(false);
 	const [deleteError, setDeleteError] = useState(null);
@@ -219,11 +238,13 @@ export default function SettingsScreen() {
 			// Await before navigating so the session is actually gone by the time
 			// the login screen mounts and its guards run.
 			await signOut();
+			await cancelDailyReminder().catch(() => {});
 			setConfirming(false);
 			router.replace('/login?loggedOut=1');
 		} catch {
 			// Keep them on the sheet with the button live rather than stranding
 			// them in a half-signed-out state.
+			setLogoutError('Couldn’t log out. Try again.');
 			setBusy(false);
 		}
 	}
@@ -234,7 +255,7 @@ export default function SettingsScreen() {
 		try {
 			// The backend deletes every row of theirs, then their Clerk user.
 			// Calling Clerk's user.delete() here instead would leave the rows.
-			await api('/api/me', { method: 'DELETE' });
+			await deleteAccount();
 		} catch (error) {
 			// Safe to tap again: a retry deletes whatever is left.
 			setDeleteError(deleteErrorMessage(error));
@@ -283,13 +304,10 @@ export default function SettingsScreen() {
 					gap: 24,
 				}}
 			>
-				{/* Email has no frame yet, so it does nothing. */}
 				<Section title="ACCOUNT">
-					<ListRow
-						label="Email"
-						value={user?.primaryEmailAddress?.emailAddress}
-						onPress={() => {}}
-					/>
+					<Text selectable className="font-inter text-subhead text-ink">
+						{user?.primaryEmailAddress?.emailAddress}
+					</Text>
 					{demo ? null : (
 						<ListRow
 							label="Change password"
@@ -298,20 +316,26 @@ export default function SettingsScreen() {
 					)}
 				</Section>
 
-				<Section title="PLATOON">
-					<ListRow
-						label="Your platoon"
-						// Blank until the backend has answered.
-						value={platoonLoaded ? (platoon ? shortPlatoonName(platoon) : 'Not joined') : undefined}
-						// Q6 handles "still loading" and "couldn't load"; only a known
-						// "not joined" goes straight to Q4.
-						onPress={() => router.push(platoonLoaded && !platoon ? '/join?from=settings' : '/platoon')}
-					/>
-				</Section>
+				{!demo ? (
+					<>
+						{profile ? null : (
+							<View className="gap-2">
+								<Text className="font-inter text-subhead text-ink">
+									{error || 'Loading your preferences…'}
+								</Text>
+								{error ? <Button label="Try again" onPress={refreshProfile} /> : null}
+							</View>
+						)}
 
-				<Section title="PRIVACY">
-					<AiSummariesRow />
-				</Section>
+						{profile && profile.role !== 'commander' ? <PlatoonSection /> : null}
+
+						{profile ? (
+							<Section title="PRIVACY">
+								<AiSummariesRow />
+							</Section>
+						) : null}
+					</>
+				) : null}
 
 				<View className="flex-1" />
 
@@ -319,12 +343,12 @@ export default function SettingsScreen() {
 					<Button
 						label="Log out"
 						tone="secondary"
-						onPress={() => setConfirming(true)}
+						onPress={() => { setLogoutError(null); setConfirming(true); }}
 					/>
 					{demo ? (
 						<Text className="w-full text-center font-inter text-footnote text-ink-muted">
-							This is the shared demo account, so its password can&rsquo;t be
-							changed and it can&rsquo;t be deleted.
+							The shared demo keeps entries in memory only. Log in with your own
+							account to join a company.
 						</Text>
 					) : (
 						<Button
@@ -342,6 +366,7 @@ export default function SettingsScreen() {
 			<LogOutSheet
 				visible={confirming}
 				busy={busy}
+				error={logoutError}
 				onConfirm={handleLogOut}
 				onCancel={() => setConfirming(false)}
 			/>

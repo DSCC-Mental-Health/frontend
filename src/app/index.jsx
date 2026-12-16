@@ -1,4 +1,5 @@
 import Button from '@/components/ui/Button';
+import TextButton from '@/components/ui/TextButton';
 import useScreenPadding from '@/components/ui/useScreenPadding';
 import { GUTTER } from '@/constants/layout';
 import { useAuth } from '@clerk/expo';
@@ -48,7 +49,14 @@ export default function WelcomeScreen() {
 					...padding,
 				}}
 			>
-				<View className="flex-1" />
+				<TextButton
+					label="Urgent help"
+					role="link"
+					variant="linkStrong"
+					className="self-end"
+					onPress={() => router.push('/urgent-help')}
+				/>
+				<View className="min-h-4 flex-1" />
 
 				<View className="items-center justify-center">
 					<Image
@@ -75,11 +83,10 @@ export default function WelcomeScreen() {
 
 				<View className="gap-2 overflow-hidden rounded-lg bg-white/65 px-4 py-4">
 					<Text className="text-center font-inter-semibold text-subhead text-ink">
-						Your check-ins stay yours
+						Your check-ins and journal
 					</Text>
 					<Text className="text-center font-inter text-footnote text-ink-muted">
-						Your account only confirms you&rsquo;re an NSF. Your commanders
-						never see what you write.
+						Join a company to save entries to your account.
 					</Text>
 				</View>
 
@@ -87,12 +94,6 @@ export default function WelcomeScreen() {
 
 				<Button label="Log in" onPress={handleLogIn} />
 
-				<View className="h-3" />
-				<View className="h-5" />
-
-				<Text className="text-center font-inter text-caption text-ink-faint">
-					Footer
-				</Text>
 			</ScrollView>
 		</View>
 	);

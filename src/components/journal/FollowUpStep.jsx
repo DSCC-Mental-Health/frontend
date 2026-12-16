@@ -28,7 +28,9 @@ export default function FollowUpStep({ entry, onDone, header = null }) {
 	const [answer, setAnswer] = useState('');
 	const [error, setError] = useState(null);
 	const done = useRef(onDone);
-	done.current = onDone;
+	useEffect(() => {
+		done.current = onDone;
+	}, [onDone]);
 
 	useEffect(() => {
 		let live = true;

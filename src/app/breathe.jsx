@@ -3,10 +3,10 @@ import TextButton from '@/components/ui/TextButton';
 import useScreenPadding from '@/components/ui/useScreenPadding';
 import { CALM } from '@/constants/colors';
 import { GUTTER } from '@/constants/layout';
-import { BREATHING } from '@/data/tools';
+import ToolLoader from '@/components/tools/ToolLoader';
+import { useToolSession } from '@/data/tool-store';
 import { keepAwake, lightTap, releaseAwake } from '@/lib/device';
-import { useAuth } from '@clerk/expo';
-import { Redirect, useLocalSearchParams, useRouter } from 'expo-router';
+import { useLocalSearchParams } from 'expo-router';
 import { StatusBar } from 'expo-status-bar';
 import { useEffect, useReducer, useRef, useState } from 'react';
 import {
@@ -62,15 +62,16 @@ function useReduceMotion() {
 }
 
 export default function BreatheScreen() {
+	const { pattern } = useLocalSearchParams();
+	return <ToolLoader slug={pattern === 'exhale' ? 'longer-exhale' : 'box-breathing'} player={Breathing} />;
+}
+
+function Breathing({ tool, demo }) {
 	const padding = useScreenPadding({ bottom: 40, bottomGap: 16 });
-	const router = useRouter();
 	const { fontScale } = useWindowDimensions();
-	const { isLoaded, isSignedIn } = useAuth();
-	const { pattern: patternParam } = useLocalSearchParams();
 	const reduceMotion = useReduceMotion();
 
-	const pattern = BREATHING[patternParam] ?? BREATHING.box;
-	const { phases, cycles } = pattern;
+	const { phases, cycles } = tool;
 
 	const [{ cycle, phaseIndex, left, done }, advance] = useReducer(tick, {
 		cycle: 0,
@@ -79,15 +80,22 @@ export default function BreatheScreen() {
 		done: false,
 	});
 	const [running, setRunning] = useState(true);
+	const session = useToolSession(tool.slug, demo, done, running);
+	function close() {
+		setRunning(false);
+		session.close();
+	}
 	const [vibrate, setVibrate] = useState(vibratePreference);
 
-	const scale = useRef(new Animated.Value(EMPTY_SCALE)).current;
-	const fade = useRef(new Animated.Value(DIM)).current;
+	const [scale] = useState(() => new Animated.Value(EMPTY_SCALE));
+	const [fade] = useState(() => new Animated.Value(DIM));
 	// Read by the effects below without restarting them every second.
 	const leftRef = useRef(left);
-	leftRef.current = left;
 	const vibrateRef = useRef(vibrate);
-	vibrateRef.current = vibrate;
+	useEffect(() => {
+		leftRef.current = left;
+		vibrateRef.current = vibrate;
+	}, [left, vibrate]);
 
 	const phase = phases[phaseIndex];
 
@@ -150,14 +158,6 @@ export default function BreatheScreen() {
 		if (vibrateRef.current) lightTap();
 	}, [cycle, phaseIndex, done, phase.label, phase.seconds]);
 
-	if (!isLoaded) return null;
-	if (!isSignedIn) return <Redirect href="/login" />;
-
-	function close() {
-		if (router.canGoBack()) router.back();
-		else router.replace('/tools');
-	}
-
 	function toggleVibrate() {
 		vibratePreference = !vibrate;
 		setVibrate(!vibrate);
@@ -186,7 +186,7 @@ export default function BreatheScreen() {
 				}}
 			>
 				<View className="w-full flex-row items-center justify-between">
-					<TextButton label="Close" variant="navLight" onPress={close} />
+					<TextButton label="Close" variant="navLight" disabled={session.saving} onPress={close} />
 					{/* Replaces the frame's static "Sound off": the player is always silent,
 					    so the one real choice is whether phase changes vibrate. */}
 					<TextButton
@@ -274,15 +274,17 @@ export default function BreatheScreen() {
 				<View className="min-h-8 flex-1" />
 
 				<Button
-					label={done ? 'Finish' : running ? 'Pause' : 'Resume'}
+					label={session.error ? 'Close' : done ? 'Finish' : running ? 'Pause' : 'Resume'}
+					busy={session.saving}
+					busyLabel="Saving…"
 					tone="onDark"
-					onPress={done ? close : () => setRunning((r) => !r)}
+					onPress={done || session.error ? close : () => setRunning((r) => !r)}
 				/>
 
 				<View className="h-3" />
 
 				<Text className="w-full text-center font-inter text-footnote text-on-dark-muted">
-					You can stop whenever. Nothing is logged.
+					{session.status}
 				</Text>
 			</ScrollView>
 		</View>

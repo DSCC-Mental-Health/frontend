@@ -3,11 +3,20 @@
  */
 
 export const DAY_MS = 24 * 60 * 60 * 1000;
+// The API counts calendar days in Singapore (UTC+08:00, no daylight saving).
+const SG_OFFSET = 8 * 60 * 60 * 1000;
+
+function singaporeClock(date) {
+	return new Date(date.getTime() + SG_OFFSET);
+}
 
 export function startOfDay(date) {
-	const d = new Date(date);
-	d.setHours(0, 0, 0, 0);
-	return d;
+	const d = singaporeClock(date);
+	return new Date(d.setUTCHours(0, 0, 0, 0) - SG_OFFSET);
+}
+
+export function weekday(date) {
+	return singaporeClock(date).getUTCDay();
 }
 
 /**
@@ -15,48 +24,48 @@ export function startOfDay(date) {
  * sort above anything the user does now, so it's clamped into the past.
  */
 export function daysAgoAt(days, hours, minutes) {
-	const d = startOfDay(new Date());
-	d.setDate(d.getDate() - days);
-	d.setHours(hours, minutes, 0, 0);
+	const d = new Date(startOfDay(new Date()).getTime() - days * DAY_MS + (hours * 60 + minutes) * 60000);
 	const latest = Date.now() - 60 * 1000;
 	return d.getTime() > latest ? new Date(latest) : d;
 }
 
-/** "2026-09-19" in local time — used in URLs, so no timezone surprises. */
+/** "2026-09-19" in Singapore time, the key for URLs and grouping. */
 export function dayKey(date) {
-	const y = date.getFullYear();
-	const m = String(date.getMonth() + 1).padStart(2, '0');
-	const d = String(date.getDate()).padStart(2, '0');
-	return `${y}-${m}-${d}`;
+	return singaporeClock(date).toISOString().slice(0, 10);
+}
+
+export function parseDay(key) {
+	if (typeof key !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(key)) return null;
+	const date = new Date(`${key}T00:00:00+08:00`);
+	return Number.isFinite(date.getTime()) && dayKey(date) === key ? date : null;
 }
 
 export function isSameDay(a, b) {
 	return dayKey(a) === dayKey(b);
 }
 
-/**
- * Day 1 of BMT, placed so that today reads "Day 23".
- * TODO: take this from the enlistment date once setup collects it.
- */
-export const BMT_START = (() => {
-	const d = startOfDay(new Date());
-	d.setDate(d.getDate() - 22);
-	return d;
-})();
+/** Set by the current recruit's company schedule. Unknown dates stay unknown. */
+export let BMT_START = null;
+
+export function setBmtStart(isoOrNull) {
+	BMT_START = parseDay(isoOrNull);
+}
 
 export const BMT_WEEKS = 9;
 
 export function bmtDay(date) {
+	if (!BMT_START || date < BMT_START) return null;
 	return Math.round((startOfDay(date) - BMT_START) / DAY_MS) + 1;
 }
 
 export function bmtWeek(date) {
-	return Math.ceil(bmtDay(date) / 7);
+	const day = bmtDay(date);
+	return day ? Math.ceil(day / 7) : null;
 }
 
 /** "Morning" / "Afternoon" / "Evening" for greetings and the check-in title. */
 export function partOfDay(date) {
-	const h = date.getHours();
+	const h = singaporeClock(date).getUTCHours();
 	if (h >= 5 && h < 12) return 'Morning';
 	if (h >= 12 && h < 18) return 'Afternoon';
 	return 'Evening';
@@ -82,12 +91,14 @@ export function dayLabel(date) {
 	const diff = Math.round((startOfDay(new Date()) - startOfDay(date)) / DAY_MS);
 	if (diff === 0) return 'Today';
 	if (diff === 1) return 'Yesterday';
-	return `${WEEKDAYS[date.getDay()]} ${date.getDate()} ${MONTHS[date.getMonth()]}`;
+	const d = singaporeClock(date);
+	return `${WEEKDAYS[d.getUTCDay()]} ${d.getUTCDate()} ${MONTHS[d.getUTCMonth()]}`;
 }
 
 /** 24-hour "22:14", as M1 and M3 show it. */
 export function timeLabel(date) {
-	const h = String(date.getHours()).padStart(2, '0');
-	const m = String(date.getMinutes()).padStart(2, '0');
+	const d = singaporeClock(date);
+	const h = String(d.getUTCHours()).padStart(2, '0');
+	const m = String(d.getUTCMinutes()).padStart(2, '0');
 	return `${h}:${m}`;
 }
