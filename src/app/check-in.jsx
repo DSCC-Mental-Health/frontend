@@ -23,11 +23,20 @@ import {
 	whenSaved,
 } from '@/data/checkin-store';
 import { partOfDay } from '@/data/dates';
-import { TEMPORARY_NOTICE, add as addJournalEntry, useJournalStatus } from '@/data/journal-store';
+import {
+	TEMPORARY_NOTICE,
+	add as addJournalEntry,
+	useJournalStatus,
+} from '@/data/journal-store';
 import { findTool } from '@/data/tools';
 import { useFollowUpChoice } from '@/lib/ai-follow-ups';
 import { Image } from 'expo-image';
-import { Redirect, useLocalSearchParams, useNavigation, useRouter } from 'expo-router';
+import {
+	Redirect,
+	useLocalSearchParams,
+	useNavigation,
+	useRouter,
+} from 'expo-router';
 import { useEffect, useState } from 'react';
 import {
 	BackHandler,
@@ -55,13 +64,22 @@ function QuestionCard({ question }) {
 
 /** L4 Saved (node 23:2). Scrolls so the tools and button survive large text. */
 function Saved({ temporary, onDone, onOpenTool }) {
-	const padding = useScreenPadding({ top: 80, topGap: 36, bottom: 20, bottomGap: 8 });
+	const padding = useScreenPadding({
+		top: 80,
+		topGap: 36,
+		bottom: 20,
+		bottomGap: 8,
+	});
 
 	return (
 		<ScrollView
 			className="flex-1 bg-canvas"
 			showsVerticalScrollIndicator={false}
-			contentContainerStyle={{ flexGrow: 1, paddingHorizontal: GUTTER, ...padding }}
+			contentContainerStyle={{
+				flexGrow: 1,
+				paddingHorizontal: GUTTER,
+				...padding,
+			}}
 		>
 			{/* The frame's empty teal disc (node 23:4), given the welcome screen's rings. */}
 			<Image
@@ -93,7 +111,9 @@ function Saved({ temporary, onDone, onOpenTool }) {
 					{temporary ? 'Temporary entry' : 'Private journal'}
 				</Text>
 				<Text className="w-full font-inter text-callout text-ink">
-					{temporary ? TEMPORARY_NOTICE : 'Your commanders and section mates cannot see this entry.'}
+					{temporary
+						? TEMPORARY_NOTICE
+						: 'Your commanders and section mates cannot see this entry.'}
 				</Text>
 			</View>
 
@@ -157,7 +177,8 @@ function CheckInScreen() {
 
 	// Follow-ups need the backend; the demo account and accounts not in a
 	// company keep entries on the phone only.
-	const temporary = mode !== 'remote' || Boolean(checkin?.local || original?.local);
+	const temporary =
+		mode !== 'remote' || Boolean(checkin?.local || original?.local);
 	const canFollowUp = !temporary;
 	const asksFollowUp = canFollowUp && followUp;
 
@@ -180,7 +201,8 @@ function CheckInScreen() {
 	}, [dirty]);
 
 	if (mode === 'idle') return null;
-	if (!checkin && !original) return loaded || checkinError ? <Redirect href="/home" /> : null;
+	if (!checkin && !original)
+		return loaded || checkinError ? <Redirect href="/home" /> : null;
 
 	function dismiss() {
 		setConfirmingClose(false);
@@ -210,17 +232,22 @@ function CheckInScreen() {
 			if (current && current.id !== checkinId) setCheckinId(current.id);
 			const saved = temporary ? null : await whenSaved(current?.id);
 			if (!temporary && !saved) {
-				setSaveError("Your check-in couldn't be saved. Your writing is still here. Try again.");
+				setSaveError(
+					"Your check-in couldn't be saved. Your writing is still here. Try again.",
+				);
 				return;
 			}
-			const created = await addJournalEntry({
-				kind: 'prompted',
-				mood: saved?.mood ?? mood,
-				local: temporary,
-				parts: [{ prompt: question, text }],
-				checkinId: saved?.id ?? null,
-				aiFollowUpConsent: asksFollowUp,
-			}, signal);
+			const created = await addJournalEntry(
+				{
+					kind: 'prompted',
+					mood: saved?.mood ?? mood,
+					local: temporary,
+					parts: [{ prompt: question, text }],
+					checkinId: saved?.id ?? null,
+					aiFollowUpConsent: asksFollowUp,
+				},
+				signal,
+			);
 			setEntry(created);
 			setStep(asksFollowUp && !created.local ? 'followUp' : 'saved');
 		} catch (error) {
@@ -248,12 +275,19 @@ function CheckInScreen() {
 
 			{/* Names the task and keeps the mood in view on every step. */}
 			<View className="w-full flex-row items-center justify-between gap-3">
-				<Text accessibilityRole="header" className="flex-1 font-inter-semibold text-body text-ink">
+				<Text
+					accessibilityRole="header"
+					className="flex-1 font-inter-semibold text-body text-ink"
+				>
 					{partOfDay(new Date())} check-in
 				</Text>
-				<View className={`overflow-hidden rounded-full px-3 py-2 ${MOOD_CHIP_BG[mood]}`}>
+				<View
+					className={`overflow-hidden rounded-full px-3 py-2 ${MOOD_CHIP_BG[mood]}`}
+				>
 					{/* Bold: white on orange/teal only passes as bold text. */}
-					<Text className={`font-inter-bold text-subhead ${MOOD_CHIP_TEXT[mood]}`}>
+					<Text
+						className={`font-inter-bold text-subhead ${MOOD_CHIP_TEXT[mood]}`}
+					>
 						Today: {mood}
 					</Text>
 				</View>
@@ -275,7 +309,11 @@ function CheckInScreen() {
 						<StepDots step={1} />
 						<View className="w-11" />
 					</View>
-					<FollowUpStep entry={entry} header={header} onDone={() => setStep('saved')} />
+					<FollowUpStep
+						entry={entry}
+						header={header}
+						onDone={() => setStep('saved')}
+					/>
 				</View>
 			</KeyboardAvoidingView>
 		);
@@ -312,7 +350,10 @@ function CheckInScreen() {
 					{checkinError ? (
 						<>
 							<View className="h-3" />
-							<Text accessibilityRole="alert" className="w-full font-inter-semibold text-footnote text-danger">
+							<Text
+								accessibilityRole="alert"
+								className="w-full font-inter-semibold text-footnote text-danger"
+							>
 								{checkinError}
 							</Text>
 						</>
@@ -350,14 +391,21 @@ function CheckInScreen() {
 					{canFollowUp ? (
 						<>
 							<View className="h-3" />
-							<FollowUpConsent value={followUp} onChange={setFollowUp} disabled={saving} />
+							<FollowUpConsent
+								value={followUp}
+								onChange={setFollowUp}
+								disabled={saving}
+							/>
 						</>
 					) : null}
 
 					{saveError ? (
 						<>
 							<View className="h-3" />
-							<Text accessibilityRole="alert" className="w-full font-inter-semibold text-footnote text-danger">
+							<Text
+								accessibilityRole="alert"
+								className="w-full font-inter-semibold text-footnote text-danger"
+							>
 								{saveError}
 							</Text>
 						</>
@@ -367,13 +415,15 @@ function CheckInScreen() {
 				</ScrollView>
 
 				<Text className="w-full text-center font-inter text-footnote text-ink-muted">
-					{temporary ? 'This writing is temporary.' : 'You can delete this entry any time.'}
+					{temporary
+						? 'This writing is temporary.'
+						: 'You can delete this entry any time.'}
 				</Text>
 
 				<View className="h-3" />
 
 				<Button
-					label={temporary ? 'Keep for now' : 'Save entry'}
+					label={temporary ? 'Save entry' : 'Save entry'}
 					disabled={!dirty}
 					busy={saving}
 					busyLabel="Saving…"

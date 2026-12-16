@@ -174,7 +174,7 @@ function WriteScreen() {
 				>
 					<TextButton label="Cancel" onPress={cancel} />
 					<TextButton
-						label={saving ? 'Saving…' : temporary ? 'Keep for now' : 'Save'}
+						label={saving ? 'Saving…' : temporary ? 'Save' : 'Save'}
 						variant="navStrong"
 						disabled={!canSave || saving}
 						onPress={save}
