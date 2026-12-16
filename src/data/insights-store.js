@@ -3,21 +3,19 @@ import { api, ApiError } from '@/lib/api';
 import { useFocusEffect } from 'expo-router';
 import { useCallback, useState } from 'react';
 
-/** Patterns are computed in SQL and remain available without AI consent. */
-export async function loadInsights(profile, kind, signal) {
+/**
+ * "Mood around BMT events" from GET /api/insights/patterns. Computed in SQL,
+ * no AI, so it needs no AI consent. The app doesn't call GET /api/insights
+ * (AI summary cards): Insights shows placeholder examples instead.
+ */
+export async function loadEventPatterns(profile, signal) {
 	if (profile?.role !== 'recruit') return [];
-	if (kind === 'cards' && profile.aiSummaries !== true) return [];
-	const path = kind === 'cards' ? '/api/insights' : '/api/insights/patterns';
-	const result = await api(path, { signal });
-	const list = kind === 'cards' ? result?.cards : result?.highkeys;
-	if (!Array.isArray(list) || !list.every(kind === 'cards' ? isCard : isPattern)) {
+	const result = await api('/api/insights/patterns', { signal });
+	const list = result?.highkeys;
+	if (!Array.isArray(list) || !list.every(isPattern)) {
 		throw new ApiError('BAD_RESPONSE', 'Steady could not read these insights. Try again.');
 	}
 	return list;
-}
-
-function isCard(item) {
-	return typeof item?.title === 'string' && typeof item.body === 'string';
 }
 
 function isPattern(item) {
@@ -26,8 +24,8 @@ function isPattern(item) {
 	);
 }
 
-/** The owning screen is keyed by account and company. Cancel on blur or preference change. */
-export function useInsights({ role, aiSummaries }, kind) {
+/** The owning screen is keyed by account and company. Cancel on blur or role change. */
+export function useEventPatterns({ role }) {
 	const [result, setResult] = useState(null);
 	const [attempt, setAttempt] = useState(0);
 	const retry = useCallback(() => setAttempt((n) => n + 1), []);
@@ -35,7 +33,7 @@ export function useInsights({ role, aiSummaries }, kind) {
 		const controller = new AbortController();
 		const { signal } = controller;
 		setResult(null);
-		loadInsights({ role, aiSummaries }, kind, signal).then((items) => {
+		loadEventPatterns({ role }, signal).then((items) => {
 			if (!signal.aborted) setResult({ items, attempt });
 		}).catch((problem) => {
 			if (signal.aborted) return;
@@ -43,6 +41,6 @@ export function useInsights({ role, aiSummaries }, kind) {
 			setResult({ error: problem.message || "Couldn't load insights.", attempt });
 		});
 		return () => controller.abort();
-	}, [role, aiSummaries, kind, attempt]));
+	}, [role, attempt]));
 	return { ...result, retry };
 }

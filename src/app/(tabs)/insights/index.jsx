@@ -4,10 +4,10 @@ import TextButton from '@/components/ui/TextButton';
 import useScreenPadding from '@/components/ui/useScreenPadding';
 import { GUTTER } from '@/constants/layout';
 import { summarize, useCheckins, useCheckinStatus } from '@/data/checkin-store';
-import { useInsights } from '@/data/insights-store';
-import { AI_EXPLANATION } from '@/data/onboarding';
+import { useEventPatterns } from '@/data/insights-store';
 import { refreshProfile, useProfile } from '@/data/profile-store';
 import { refreshData } from '@/data/session';
+import { useAiSummaries } from '@/lib/ai-summaries';
 import { useRouter } from 'expo-router';
 import { useState } from 'react';
 import { Pressable, ScrollView, Text, useWindowDimensions, View } from 'react-native';
@@ -15,10 +15,38 @@ import { Pressable, ScrollView, Text, useWindowDimensions, View } from 'react-na
 /** Text scale at which the three stat cards stack instead of sitting side by side. */
 const LARGE_TEXT = 1.35;
 
+// TODO: examples of what the insights API will produce. They're labelled as
+// examples on screen until real summaries, drivers and patterns exist.
+const EXAMPLE_SUMMARY = {
+	headline: "You do better once things start than while you're waiting for them.",
+	body: 'Before the 8 km march and live firing your entries were tense. Both evenings after, you logged "good".',
+};
+
+/** `strength` is how many of the five segments are filled. */
+const EXAMPLE_DRIVERS = [
+	{ label: 'Days you finish a milestone', effect: 'steadier', strength: 4 },
+	{ label: 'Talking to someone in your section', effect: 'steadier', strength: 3 },
+	{ label: 'Sunday book-in nights', effect: 'harder', strength: 4 },
+	{ label: 'Waiting before a big event', effect: 'harder', strength: 3 },
+];
+
+const EXAMPLE_PATTERNS = [
+	{
+		label: 'YOUR SECTION',
+		text: 'Wei Jie appears in 5 entries — nearly always on steadier days.',
+	},
+	{
+		label: 'WEEKLY',
+		text: '4 of your 5 "rough" check-ins were Sunday book-in nights.',
+	},
+];
+
 const RANGES = [
 	{ id: 'week', label: 'This Week' },
 	{ id: 'bmt', label: 'All of BMT' },
 ];
+
+const STRENGTH_WORDS = ['', 'slightly', 'somewhat', 'fairly', 'strongly', 'very strongly'];
 
 /** "This Week" / "All of BMT" switch (node 175:6). */
 function RangeToggle({ value, onChange }) {
@@ -116,26 +144,118 @@ function Notice({ text, action, onPress }) {
 	);
 }
 
-function Summaries({ profile }) {
-	const { items, error, retry } = useInsights(profile, 'cards');
-	if (error) return <Notice text={error} action="Try again" onPress={retry} />;
-	if (!items) return <Notice text="Loading summaries…" />;
-	if (!items.length) {
+/** The dark summary card (node 175:12): asks first, then shows the summary. */
+function SummaryCard({ enabled, set, saving, error, onSettings }) {
+	if (enabled === null) {
 		return (
-			<Notice
-				text="No summary available yet. Steady needs at least five saved check-ins and an available AI service."
-				action="Refresh"
-				onPress={retry}
-			/>
+			<View className="w-full gap-3 overflow-hidden rounded-lg bg-calm-strong px-4 py-4">
+				<Text accessibilityRole="header" className="w-full font-inter-bold text-headline text-white">
+					Want a weekly summary?
+				</Text>
+				<Text className="w-full font-inter text-subhead text-on-dark">
+					Steady can send this week&rsquo;s check-ins and journal entries to an AI model
+					(Claude) to write a short summary of your patterns. It describes; it
+					doesn&rsquo;t diagnose. Your unit never sees it, and you can turn it off any time
+					in Settings.
+				</Text>
+				{error ? (
+					<Text accessibilityRole="alert" className="w-full font-inter-semibold text-subhead text-white">
+						{error}
+					</Text>
+				) : null}
+				<View className="w-full flex-row gap-2">
+					<Pressable
+						accessibilityRole="button"
+						disabled={saving}
+						onPress={() => set(true)}
+						className="min-h-11 flex-1 items-center justify-center overflow-hidden rounded-md bg-white active:opacity-80"
+					>
+						<Text className="font-inter-bold text-callout text-calm-strong">
+							{saving ? 'Saving…' : 'Turn on'}
+						</Text>
+					</Pressable>
+					<Pressable
+						accessibilityRole="button"
+						disabled={saving}
+						onPress={() => set(false)}
+						className="min-h-11 flex-1 items-center justify-center overflow-hidden rounded-md border border-on-dark-muted active:opacity-80"
+					>
+						<Text className="font-inter-semibold text-callout text-white">Not now</Text>
+					</Pressable>
+				</View>
+			</View>
 		);
 	}
-	return items.map((card) => (
-		<View key={card.id} className="w-full gap-3 rounded-lg bg-calm-strong p-4">
-			<Eyebrow className="text-white">AI SUMMARY</Eyebrow>
-			<Text className="font-inter-bold text-headline text-white">{card.title}</Text>
-			<Text className="font-inter text-subhead text-on-dark">{card.body}</Text>
+
+	if (enabled === false) {
+		return (
+			<View className="w-full flex-row items-center gap-3 overflow-hidden rounded-lg border border-hairline bg-white px-4 py-4">
+				<Text className="flex-1 font-inter text-subhead text-ink-muted">
+					AI summaries are off. The counts below come only from your check-ins.
+				</Text>
+				<TextButton label="Settings" variant="linkStrong" role="link" onPress={onSettings} />
+			</View>
+		);
+	}
+
+	return (
+		<View className="w-full gap-3 overflow-hidden rounded-lg bg-calm-strong px-4 py-4">
+			<View className="self-start overflow-hidden rounded-sm bg-white/15 px-2 py-1">
+				<Eyebrow className="text-white">EXAMPLE SUMMARY</Eyebrow>
+			</View>
+			<Text className="w-full font-inter-bold text-headline text-white">
+				{EXAMPLE_SUMMARY.headline}
+			</Text>
+			<Text className="w-full font-inter text-subhead text-on-dark">
+				{EXAMPLE_SUMMARY.body}
+			</Text>
+			<Text className="w-full font-inter text-caption text-on-dark-muted">
+				Your own summary appears here after a week of check-ins. AI-written, describes
+				patterns only.
+			</Text>
 		</View>
-	));
+	);
+}
+
+/** One row of "What moves your days" (node 175:37). */
+function Driver({ label, effect, strength }) {
+	const steadier = effect === 'steadier';
+
+	return (
+		<View
+			accessible
+			accessibilityLabel={`${label}: ${STRENGTH_WORDS[strength]} ${effect}, ${strength} of 5`}
+			className="w-full gap-2"
+		>
+			<View className="w-full flex-row items-center gap-2">
+				<Text className="flex-1 font-inter-medium text-subhead text-ink">
+					{label}
+				</Text>
+				<Text
+					className={`font-inter-semibold text-caption ${
+						steadier ? 'text-calm-strong' : 'text-accent-strong'
+					}`}
+				>
+					{effect}
+				</Text>
+			</View>
+			<View className="w-full flex-row gap-1">
+				{[0, 1, 2, 3, 4].map((i) => (
+					<View
+						key={i}
+						// Empty segments are outlined, not a pale fill, so they stay visible.
+						className={`h-1 flex-1 rounded-full ${
+							i < strength
+								? steadier
+									? 'bg-calm'
+									: 'bg-accent'
+								: 'border border-ink-faint bg-white'
+						}`}
+					/>
+				))}
+			</View>
+		</View>
+	);
 }
 
 function Average({ label, group }) {
@@ -153,7 +273,7 @@ function Average({ label, group }) {
 }
 
 function Patterns({ profile }) {
-	const { items, error, retry } = useInsights(profile, 'patterns');
+	const { items, error, retry } = useEventPatterns(profile);
 	if (error) return <Notice text={error} action="Try again" onPress={retry} />;
 	if (!items) return <Notice text="Loading event patterns…" />;
 	if (!items.length) return <Notice text="There are no event patterns to show yet." />;
@@ -179,7 +299,9 @@ function Patterns({ profile }) {
 	);
 }
 
-function PersonalInsights({ profile }) {
+
+/** "Mood around BMT events" and the timeline link. Counts only, no AI. */
+function EventInsights({ profile }) {
 	const router = useRouter();
 	if (profile.role === 'unassigned') {
 		return (
@@ -194,10 +316,6 @@ function PersonalInsights({ profile }) {
 
 	return (
 		<>
-			<SectionHeading title="AI summaries" action="Settings" onAction={() => router.push('/settings')} />
-			{profile.aiSummaries ? <Summaries profile={profile} /> : (
-				<Notice text={`AI summaries are off. ${AI_EXPLANATION}`} />
-			)}
 			<SectionHeading title="Mood around BMT events" />
 			<Patterns profile={profile} />
 			<SectionHeading
@@ -209,9 +327,12 @@ function PersonalInsights({ profile }) {
 	);
 }
 
+/** Insights — "R2 Insights" (node 175:2). */
 export default function InsightsScreen() {
 	const padding = useScreenPadding();
+	const router = useRouter();
 	const { fontScale } = useWindowDimensions();
+	const ai = useAiSummaries();
 	const { profile, error } = useProfile();
 	const { mode } = useCheckinStatus();
 	const [range, setRange] = useState('week');
@@ -232,14 +353,49 @@ export default function InsightsScreen() {
 				/>
 			) : null}
 			{hasStart ? <RangeToggle value={range} onChange={setRange} /> : null}
+
+			<SummaryCard {...ai} onSettings={() => router.push('/settings')} />
+
 			{mode === 'remote' ? (
 				<Text className="font-inter text-footnote text-ink-muted">
 					Counts include saved check-ins only.
 				</Text>
 			) : null}
 			<Stats range={hasStart ? range : 'week'} stacked={fontScale >= LARGE_TEXT} />
+
+			<View className="w-full gap-2">
+				<SectionHeading title="What moves your days" />
+				<View className="w-full gap-3 overflow-hidden rounded-lg border border-hairline bg-white px-4 py-4">
+					{EXAMPLE_DRIVERS.map((driver) => (
+						<Driver key={driver.label} {...driver} />
+					))}
+				</View>
+				<Text className="w-full font-inter text-caption text-ink-muted">
+					Examples. Yours appear after a few weeks of check-ins, and show associations in
+					your own logs — not proof of cause.
+				</Text>
+			</View>
+
+			{/* Patterns come from what people write, so they need the AI consent too. */}
+			{ai.enabled ? (
+				<View className="w-full gap-2">
+					<SectionHeading title="Patterns noticed" />
+					{EXAMPLE_PATTERNS.map((pattern) => (
+						<View
+							key={pattern.label}
+							className="w-full gap-2 overflow-hidden rounded-lg border border-hairline bg-white px-4 py-4"
+						>
+							<Eyebrow>EXAMPLE · {pattern.label}</Eyebrow>
+							<Text className="w-full font-inter-medium text-callout text-ink">
+								{pattern.text}
+							</Text>
+						</View>
+					))}
+				</View>
+			) : null}
+
 			{profile ? (
-				<PersonalInsights key={`${profile.id}-${profile.company?.id}`} profile={profile} />
+				<EventInsights key={`${profile.id}-${profile.company?.id}`} profile={profile} />
 			) : (
 				<Notice text={error || 'Loading preferences…'} action={error && 'Try again'} onPress={refreshProfile} />
 			)}

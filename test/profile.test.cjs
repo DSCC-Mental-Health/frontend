@@ -144,20 +144,19 @@ test('deletion uses the signed-in account without a body and expired sessions cl
 	assert.equal(store.useProfile().profile, null);
 });
 
-test('numeric patterns work without AI and cards are requested only after recruit consent', async () => {
+test('event patterns work without AI and the app never requests AI summary cards', async () => {
 	const calls = [];
-	const cards = [{ id: 'card', title: 'Example', body: 'Example.' }];
 	const { insights } = setup(async (path) => {
 		calls.push(path);
-		return path.endsWith('/patterns') ? { highkeys: [] } : { cards };
+		return { highkeys: [] };
 	});
-	await insights.loadInsights(recruit, 'cards');
-	await insights.loadInsights({ ...recruit, role: 'commander', aiSummaries: true }, 'cards');
-	await insights.loadInsights({ ...recruit, role: 'unassigned' }, 'patterns');
+	await insights.loadEventPatterns({ ...recruit, role: 'commander' });
+	await insights.loadEventPatterns({ ...recruit, role: 'unassigned' });
 	assert.deepEqual(calls, []);
-	assert.deepEqual(await insights.loadInsights(recruit, 'patterns'), []);
-	assert.deepEqual(await insights.loadInsights({ ...recruit, aiSummaries: true }, 'cards'), cards);
-	assert.deepEqual(calls, ['/api/insights/patterns', '/api/insights']);
+	assert.deepEqual(await insights.loadEventPatterns(recruit), []);
+	assert.deepEqual(await insights.loadEventPatterns({ ...recruit, aiSummaries: true }), []);
+	assert.deepEqual(calls, ['/api/insights/patterns', '/api/insights/patterns']);
+	assert.equal(insights.loadInsights, undefined);
 });
 
 test('staff keep their verified roles without dashboard or recruit requests', async () => {
