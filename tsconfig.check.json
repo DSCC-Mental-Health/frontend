@@ -1,0 +1,18 @@
+{
+  // Used by `npm run typecheck` (and CI). Checks that the types generated
+  // from the API spec, and the api() types built on them, compile. The
+  // app's own api() calls are then checked by scripts/check-api-calls.mjs.
+  // Named tsconfig.check.json, not tsconfig.json, so Expo and the editor
+  // keep using jsconfig.json for the app.
+  "compilerOptions": {
+    "noEmit": true,
+    "strict": true,
+    "skipLibCheck": false,
+    "module": "esnext",
+    "moduleResolution": "bundler",
+    "target": "es2022",
+    "lib": ["es2022", "dom"],
+    "types": []
+  },
+  "files": ["src/lib/api-types.d.ts", "src/lib/api-client.d.ts"]
+}

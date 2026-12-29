@@ -1,0 +1,88 @@
+# App checks: lint, unit tests, the API types are up to date with the spec,
+# and every api() call matches the spec (Documentation/api-reference/openapi.yaml).
+#
+# Runs on pull requests, pushes to main, and when the spec changes on
+# Documentation's main ("openapi-updated" event).
+#
+# To switch this off: delete this file (or disable the workflow under the
+# repo's Actions tab). See Documentation/backend/how-deploys-work.md.
+
+name: Frontend CI
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  repository_dispatch:
+    types: [openapi-updated]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: frontend-ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    name: lint, tests, API types, typecheck
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    env:
+      # Read-only token for the private Documentation repo. Without it the
+      # app is checked against the committed src/lib/api-types.d.ts only.
+      DOCS_READ_TOKEN: ${{ secrets.DOCS_READ_TOKEN }}
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          path: frontend
+
+      - name: Check out the API spec (Documentation)
+        if: env.DOCS_READ_TOKEN != ''
+        uses: actions/checkout@v6
+        with:
+          repository: DSCC-Mental-Health/Documentation
+          ref: ${{ github.event.client_payload.sha || 'main' }}
+          token: ${{ env.DOCS_READ_TOKEN }}
+          path: Documentation
+          sparse-checkout: api-reference
+
+      - uses: actions/setup-node@v6
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install
+        working-directory: frontend
+        run: npm ci
+
+      - name: Lint
+        working-directory: frontend
+        run: npm run lint
+
+      - name: Unit tests
+        working-directory: frontend
+        run: npm test
+
+      - name: API types match the spec
+        if: env.DOCS_READ_TOKEN != ''
+        working-directory: frontend
+        run: |
+          npm run api:types
+          if ! git diff --quiet -- src/lib/api-types.d.ts; then
+            git --no-pager diff --stat -- src/lib/api-types.d.ts
+            echo "::error title=API types out of date::openapi.yaml changed. Run 'npm run api:types' (with Documentation next to frontend) and commit src/lib/api-types.d.ts."
+            exit 1
+          fi
+        env:
+          OPENAPI_SPEC: ${{ github.workspace }}/Documentation/api-reference/openapi.yaml
+
+      - name: Typecheck api() calls
+        working-directory: frontend
+        run: npm run typecheck
+
+      - name: Spec not checked
+        if: env.DOCS_READ_TOKEN == ''
+        run: echo "::warning title=Spec not fetched::Add a DOCS_READ_TOKEN secret (read access to DSCC-Mental-Health/Documentation) to check the app against the latest openapi.yaml."
