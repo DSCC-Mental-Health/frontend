@@ -172,7 +172,11 @@ export function createApi({
 	};
 }
 
-/** `await api('/api/tools')`, `await api('/api/checkins', { method: 'POST', body })`. */
+/**
+ * `await api('/api/tools')`, `await api('/api/checkins', { method: 'POST', body })`.
+ * Typed from the API spec: see api-client.d.ts.
+ * @type {import('./api-client').ApiFn}
+ */
 export const api = createApi({
 	baseUrl: BASE_URL,
 	getSession: currentSession,

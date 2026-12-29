@@ -1,0 +1,93 @@
+# Publishes the app after "Frontend CI" passes on main, and never otherwise.
+#
+#   web     Exports the web build and deploys it to Expo Hosting as a
+#           preview (same as `npx expo export --platform web --clear` then
+#           `npx eas-cli deploy` by hand). Set the repo variable
+#           EXPO_WEB_PROD=true to deploy to production instead.
+#   update  Sends an EAS Update to phones, once expo-updates is installed and
+#           eas.json exists (neither is set up yet; see
+#           Documentation/backend/how-deploys-work.md#eas-update). Until then
+#           it only prints a note.
+#
+# Needs the EXPO_TOKEN secret (an Expo robot token). Without it, nothing is
+# deployed and the run says so.
+#
+# To switch this off: delete this file (or disable it in the Actions tab).
+
+name: Deploy app
+
+on:
+  workflow_run:
+    workflows: [Frontend CI]
+    types: [completed]
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: deploy-app
+  cancel-in-progress: false
+
+jobs:
+  deploy:
+    # Only after a green CI run for a push to main (not a PR or a spec event).
+    if: >-
+      github.event_name == 'workflow_dispatch' ||
+      (github.event.workflow_run.conclusion == 'success' &&
+       github.event.workflow_run.event == 'push')
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    env:
+      EXPO_TOKEN: ${{ secrets.EXPO_TOKEN }}
+    steps:
+      - name: No Expo token
+        if: env.EXPO_TOKEN == ''
+        run: echo "::warning title=Not deployed::Add an EXPO_TOKEN secret to deploy after CI passes."
+
+      - uses: actions/checkout@v6
+        if: env.EXPO_TOKEN != ''
+        with:
+          # The exact commit CI checked.
+          ref: ${{ github.event.workflow_run.head_sha || github.sha }}
+
+      - uses: actions/setup-node@v6
+        if: env.EXPO_TOKEN != ''
+        with:
+          node-version: 22
+          cache: npm
+
+      - uses: expo/expo-github-action@v8
+        if: env.EXPO_TOKEN != ''
+        with:
+          eas-version: latest
+          token: ${{ secrets.EXPO_TOKEN }}
+
+      - name: Install
+        if: env.EXPO_TOKEN != ''
+        run: npm ci
+
+      - name: Web build (reads .env.production)
+        if: env.EXPO_TOKEN != ''
+        run: npx expo export --platform web --clear
+
+      - name: Deploy web to Expo Hosting
+        if: env.EXPO_TOKEN != ''
+        run: eas deploy --non-interactive ${{ vars.EXPO_WEB_PROD == 'true' && '--prod' || '' }}
+
+      - name: Is EAS Update set up?
+        id: updates
+        if: env.EXPO_TOKEN != ''
+        run: |
+          if [ -f eas.json ] && node -e "process.exit(require('./package.json').dependencies['expo-updates'] ? 0 : 1)"; then
+            echo "ready=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice title=EAS Update skipped::expo-updates and eas.json aren't set up yet. See how-deploys-work.md#eas-update."
+          fi
+
+      - name: EAS Update (phones)
+        if: steps.updates.outputs.ready == 'true'
+        # --auto names the update after the git branch and commit message.
+        # The update goes to whichever channel eas.json maps branch main to.
+        run: eas update --auto --non-interactive
