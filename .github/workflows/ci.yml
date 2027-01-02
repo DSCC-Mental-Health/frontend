@@ -22,7 +22,9 @@ permissions:
 
 concurrency:
   group: frontend-ci-${{ github.ref }}
-  cancel-in-progress: true
+  # Only cancel superseded pull request runs. On main, a spec-update rerun
+  # must not cancel the push run that triggers the deploy (or Render's check).
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   checks:

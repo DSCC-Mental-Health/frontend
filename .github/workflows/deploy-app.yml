@@ -32,11 +32,13 @@ concurrency:
 
 jobs:
   deploy:
-    # Only after a green CI run for a push to main (not a PR or a spec event).
+    # Only after a green CI run on main (a push, or a rerun after a spec
+    # change), never for a PR.
     if: >-
       github.event_name == 'workflow_dispatch' ||
       (github.event.workflow_run.conclusion == 'success' &&
-       github.event.workflow_run.event == 'push')
+       (github.event.workflow_run.event == 'push' ||
+        github.event.workflow_run.event == 'repository_dispatch'))
     runs-on: ubuntu-latest
     timeout-minutes: 20
     env:
